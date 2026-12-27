@@ -598,7 +598,7 @@ function Home(props: {
             Rei do Monte
           </h1>
           <p className="mt-1.5 max-w-[300px] text-[13px] font-semibold leading-snug" style={{ color: "var(--page-dim)" }}>
-            Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. De 2 a 6 jogadores.
+            Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. Quem zerar a mão encerra a partida. De 2 a 6 jogadores.
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-2">
@@ -1196,6 +1196,11 @@ function Table(props: {
     : undefined;
   // Pote grande: empate acumulando chama atenção com o total em jogo.
   const bigPot = potCount >= Math.max(8, room.players.filter((p) => !p.spectating).length * 2);
+  // Última vaza: alguém zerou a mão e a partida encerra ao resolvê-la.
+  const zeroedPlayer = room.zeroedById
+    ? room.players.find((p) => p.id === room.zeroedById)
+    : undefined;
+  const finalTrick = room.status === "playing" && !!zeroedPlayer;
 
   /* ---- Animação da vaza indo até o ganhador (ou pro pote, no empate) ---- */
   const rootRef = useRef<HTMLDivElement>(null);
@@ -1410,7 +1415,7 @@ function Table(props: {
             {dragState.over ? "Solte para jogar!" : "Arraste até a mesa"}
           </span>
         )}
-        {room.status === "playing" && bigPot && !dragState.active && (
+        {room.status === "playing" && bigPot && !finalTrick && !dragState.active && (
           <span
             role="alert"
             aria-label={`Pote grande: ${potCount} cartas em jogo no empate acumulado. Quem levar a próxima vaza fica com tudo.`}
@@ -1424,6 +1429,22 @@ function Table(props: {
             }}
           >
             Pote grande · {potCount} cartas em jogo!
+          </span>
+        )}
+        {finalTrick && zeroedPlayer && !dragState.active && (
+          <span
+            role="alert"
+            aria-label={`Última vaza: ${zeroedPlayer.id === room.you.playerId ? "você zerou" : `${zeroedPlayer.name} zerou`} a mão. Quem ainda deve carta joga, a vaza é resolvida e a partida encerra.`}
+            className="anim-pot-alert font-display absolute left-1/2 top-2.5 z-20 max-w-[92%] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] uppercase tracking-wide sm:text-sm"
+            style={{
+              background: "var(--accent)",
+              color: "#141414",
+              border: "2.5px solid var(--ink-line)",
+              boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
+              transform: "translateX(-50%)",
+            }}
+          >
+            Última vaza · {zeroedPlayer.id === room.you.playerId ? "você" : zeroedPlayer.name} zerou a mão!
           </span>
         )}
         {/* baralho de compra */}
@@ -1535,7 +1556,7 @@ function Table(props: {
           <div
             data-pot=""
             role="status"
-            aria-label={`Pote acumulado do empate: ${potCount} cartas em jogo. Quem levar a próxima vaza fica com todas.`}
+            aria-label={`Pote acumulado do empate: ${potCount} cartas em jogo. Quem levar ${finalTrick ? "esta última vaza" : "a próxima vaza"} fica com todas.`}
             className="absolute right-3 top-3 z-10 flex flex-col items-center gap-1.5 sm:right-5 sm:top-5"
           >
             <div style={{ position: "relative", width: 48, lineHeight: 0 }}>
@@ -1628,7 +1649,7 @@ function Table(props: {
           <button
             type="button"
             onClick={props.onCollect}
-            aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.length + potCount} pontos, abrindo outra`}
+            aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.length + potCount} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`}
             className="comic-btn font-display whitespace-nowrap rounded-full px-4 py-1.5 text-sm uppercase tracking-wide"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
@@ -1648,9 +1669,9 @@ function Table(props: {
         )}
       </div>
 
-      {room.status === "playing" && room.deckCount === 0 && room.players.filter((p) => !p.spectating).length > 2 && (
+      {room.status === "playing" && room.deckCount === 0 && (
         <p className="px-2 pt-1 text-center text-[11px] font-bold leading-tight" style={{ color: "var(--page-dim)" }}>
-          Baralho acabou: sem o naipe, recolhe a vaza e abre outra. Se sobrarem menos cartas nas mãos do que jogadores, cada mão vira pontos pro dono (1 ponto por carta).
+          Baralho acabou: sem o naipe, recolhe a vaza e abre outra. Quem zerar a mão encerra a partida depois da vaza resolvida; cartas restantes nas mãos valem 1 ponto cada pro dono.
         </p>
       )}
 
@@ -2051,7 +2072,7 @@ function Hand(props: {
       >
         {n === 0 && props.playing && (
           <p className="pb-6 text-sm font-bold" style={{ color: "var(--page-dim)" }}>
-            {props.spectating ? "Assistindo à partida — sua vez chega na revanche." : "Sua mão acabou — torcendo pelos seus pontos!"}
+            {props.spectating ? "Assistindo à partida — sua vez chega na revanche." : "Você zerou a mão — última vaza em andamento!"}
           </p>
         )}
         {hand.map((card, i) => {
@@ -2208,8 +2229,11 @@ function Hand(props: {
 }
 
 function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined): string {
+  const finalTrick = room.status === "playing" && !!room.zeroedById;
   if (room.you.spectating && room.status === "playing") {
-    return "Você está assistindo — entra jogando na próxima partida.";
+    return finalTrick
+      ? "Última vaza — você está assistindo e entra jogando na próxima partida."
+      : "Você está assistindo — entra jogando na próxima partida.";
   }
   if (room.status === "finished") {
     const names = room.players.filter((p) => room.winners.includes(p.id)).map((p) => (p.id === room.you.playerId ? "Você" : p.name));
@@ -2223,8 +2247,10 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
     if (!turnPlayer) return "…";
     if (room.trick.length === 0 && room.potCount > 0)
       return `Empate acumulado! ${turnPlayer.name} abre a próxima — pote de ${room.potCount} cartas em jogo.`;
-    if (turnPlayer.isBot) return `${turnPlayer.name} jogando…`;
-    return room.trick.length === 0 ? `${turnPlayer.name} abre a vaza.` : `Vez de ${turnPlayer.name}.`;
+    if (turnPlayer.isBot) return `${finalTrick ? "Última vaza: " : ""}${turnPlayer.name} jogando…`;
+    return room.trick.length === 0
+      ? `${turnPlayer.name} abre a vaza.`
+      : `${finalTrick ? "Última vaza: vez" : "Vez"} de ${turnPlayer.name}.`;
   }
   if (room.you.forcedCardId) return "Você comprou o naipe — jogue a carta destacada!";
   if (room.trick.length === 0 && room.potCount > 0)
@@ -2235,8 +2261,10 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
   if (room.you.mustDraw) return `Você não tem ${suit}! Compre até achar uma.`;
   if (room.you.canDraw) return `Sem ${suit} na mão: compre até achar — ou gaste o coringa.`;
   if (room.you.canCollect)
-    return `Baralho acabou e você não tem ${suit}: recolha a vaza, some os pontos e abra outra com outro naipe${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
-  return `Jogue ${suit} ${SUIT_GLYPH[room.ledSuit]} — ou um coringa, se quiser.`;
+    return finalTrick
+      ? `Última vaza: baralho acabou e você não tem ${suit}: recolha a vaza e some os pontos pra encerrar a partida${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`
+      : `Baralho acabou e você não tem ${suit}: recolha a vaza, some os pontos e abra outra com outro naipe${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
+  return `${finalTrick ? "Última vaza — jogue" : "Jogue"} ${suit} ${SUIT_GLYPH[room.ledSuit]} — ou um coringa, se quiser.`;
 }
 
 /** Círculo do relógio: tempo em destaque, anel esvaziando, sobre o jogador da vez. */
@@ -2332,6 +2360,43 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
   const ranked = room.players.filter((p) => !p.spectating).sort((a, b) => b.pile - a.pile);
   const spectators = room.players.filter((p) => p.spectating);
   const iWon = room.winners.includes(room.you.playerId);
+  // Fechamento declarado: quem zerou, última vaza + pote, mãos restantes.
+  const summary = room.endSummary;
+  const nameOf = (id: string | null | undefined) =>
+    id === room.you.playerId ? "Você" : room.players.find((p) => p.id === id)?.name ?? "";
+  const zeroedId = summary?.zeroedById ?? room.zeroedById;
+  const handScored = summary?.handPoints.filter((h) => h.points > 0) ?? [];
+  const handPointsOf = new Map((summary?.handPoints ?? []).map((h) => [h.playerId, h.points]));
+  const closingLines: string[] = [];
+  if (summary) {
+    if (zeroedId) closingLines.push(`${nameOf(zeroedId)} zerou a mão primeiro e encerrou a partida.`);
+    if (summary.finalTrickWinnerId) {
+      const winner = nameOf(summary.finalTrickWinnerId);
+      const potText = summary.potPoints > 0 ? ` + ${summary.potPoints} do pote acumulado` : "";
+      if (summary.tiedFinalTrick && summary.finalTrickPoints > 0) {
+        closingLines.push(
+          `A última vaza empatou na maior carta: ela (${summary.finalTrickPoints})${potText} ficou com ${winner}, que jogou a maior primeiro.`,
+        );
+      } else if (summary.collectedFinalTrick) {
+        closingLines.push(`${winner} recolheu a última vaza: +${summary.finalTrickPoints} da vaza${potText}.`);
+      } else if (summary.finalTrickPoints > 0) {
+        closingLines.push(`${winner} levou a última vaza: +${summary.finalTrickPoints} da vaza${potText}.`);
+      } else if (summary.potPoints > 0) {
+        closingLines.push(`O pote acumulado (+${summary.potPoints}) ficou com ${winner}, que jogou a maior carta empatada primeiro.`);
+      }
+    }
+    closingLines.push(
+      handScored.length > 0
+        ? `Cartas restantes nas mãos viraram pontos pro dono (1 ponto cada): ${handScored
+            .map((h) => `${nameOf(h.playerId)} +${h.points}`)
+            .join(", ")}.`
+        : "Ninguém ficou com cartas na mão.",
+    );
+    if (summary.deckLeft > 0) {
+      closingLines.push(`As ${summary.deckLeft} cartas ainda no baralho não valeram pontos.`);
+    }
+    closingLines.push("Zerar a mão encerra a partida; a coroa é de quem somou mais pontos.");
+  }
   return (
     <div
       className="pop-page fixed inset-0 z-40 flex flex-col"
@@ -2358,12 +2423,24 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
               Maior pontuação da mesa — cada carta valeu 1 ponto.
             </p>
           )}
-          {room.lastTrick?.tied && room.lastTrick.winnerId && (
-            <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
-              A última vaza empatou na maior carta e não sobraram cartas pra disputar o pote de{" "}
-              {room.lastTrick.potCards} cartas — ele ficou com{" "}
-              {room.players.find((p) => p.id === room.lastTrick?.winnerId)?.name}, que jogou a maior primeiro.
-            </p>
+          {closingLines.length > 0 ? (
+            <section aria-label="Como a partida fechou" className="comic-panel mt-4 p-4 text-left">
+              <h3 className="font-display text-sm uppercase tracking-wide">Como fechou</h3>
+              <ul className="mt-1.5 space-y-1 text-sm font-bold leading-snug">
+                {closingLines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </section>
+          ) : (
+            room.lastTrick?.tied &&
+            room.lastTrick.winnerId && (
+              <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
+                A última vaza empatou na maior carta e não sobraram cartas pra disputar o pote de{" "}
+                {room.lastTrick.potCards} cartas — ele ficou com{" "}
+                {room.players.find((p) => p.id === room.lastTrick?.winnerId)?.name}, que jogou a maior primeiro.
+              </p>
+            )
           )}
           <ol className="mt-5 space-y-2 text-left">
             {ranked.map((p, i) => (
@@ -2382,9 +2459,22 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
                       <CrownMark size={19} />
                     </span>
                   )}
+                  {p.id === zeroedId && (
+                    <span
+                      className="ml-1.5 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
+                      style={{ background: "var(--accent)", color: "#141414", border: "2px solid var(--ink-line)" }}
+                    >
+                      zerou a mão
+                    </span>
+                  )}
                 </span>
                 <span className="shrink-0 text-right leading-tight">
                   <span className="font-display block text-lg">{p.pile} pontos</span>
+                  {(handPointsOf.get(p.id) ?? 0) > 0 && (
+                    <span className="block text-xs font-bold" style={{ color: "var(--muted)" }}>
+                      +{handPointsOf.get(p.id)} da mão restante
+                    </span>
+                  )}
                 </span>
               </li>
             ))}
@@ -2460,16 +2550,16 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Suas cartas", "Sua mão fica organizada sozinha, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. Passe o dedo de lado sobre a mão para ver cada carta melhor; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a coroa animada no nome e tinge a mesa com a cor dele."],
     ["A mesa", "De 2 a 6 jogadores, com 2, 3 ou 4 baralhos completos misturados (cada baralho tem 52 cartas + 2 coringas). Todo mundo começa com 3 cartas."],
     ["A vaza", "Quem abre a rodada joga qualquer carta e define o naipe. Os outros são obrigados a jogar carta do mesmo naipe. A maior carta do naipe vence a vaza e leva todas as cartas jogadas. Quem venceu abre a próxima rodada."],
-    ["Pontuação", "Não conta o número de vazas vencidas, e sim os pontos: cada carta vale 1 ponto. Ganhou uma vaza de 4 cartas? Soma 4 pontos. Levar o pote acumulado de um empate soma todas as cartas dele também. Recolher a vaza e as cartas da reta final também valem 1 ponto por carta. Vence quem somar mais pontos no fim."],
-    ["Comprar", "Depois de cada vaza — inclusive uma empatada — cada jogador compra 1 carta, enquanto houver baralho."],
+    ["Pontuação", "Não conta o número de vazas vencidas, e sim os pontos: cada carta vale 1 ponto. Ganhou uma vaza de 4 cartas? Soma 4 pontos. Levar o pote acumulado de um empate soma todas as cartas dele também. Recolher a vaza vale 1 ponto por carta, e as cartas que sobrarem nas mãos no fim também viram 1 ponto cada pro dono. Vence quem somar mais pontos."],
+    ["Comprar", "Depois de cada vaza — inclusive uma empatada — cada jogador compra 1 carta, enquanto houver baralho. Só não há compra depois da última vaza (veja “Zerou a mão, acabou”)."],
     ["Sem o naipe?", "Toque em Comprar até achar: você compra de uma vez até vir uma carta do naipe — e ao achá-la, é obrigado a jogá-la. As outras cartas compradas ficam na sua mão."],
     ["O coringa", "É a carta mais forte da vaza e a única opcional: pode ser jogado em qualquer naipe. Tem o naipe na mão? Pode jogar o coringa no lugar. Não tem? Pode gastar o coringa em vez de comprar. Se quem abre jogar um coringa, a próxima carta com naipe define o naipe da vaza."],
-    ["Empate na maior carta", "Com vários baralhos, a maior carta da vaza pode ser jogada duas ou mais vezes (inclusive dois coringas). Nesse caso ninguém leva a vaza: as cartas ficam acumuladas no pote da mesa e o jogo continua. Quem jogou a maior carta primeiro abre a rodada seguinte, podendo jogar carta de outro naipe. Quem vencer essa rodada fica com todas as cartas — as da vaza empatada que acumulou e as da nova rodada. Se empatar de novo, acumula outra vez, sem limite, até alguém fazer. O pote aparece na mesa com a quantidade de cartas em jogo."],
-    ["Fim do baralho", "Se todas as cartas do baralho forem compradas e, na sua vez, você não tiver o naipe da vaza, você recolhe as cartas da vaza — e o pote acumulado de empates, se houver — somando 1 ponto por carta, e abre outra vaza com uma carta de outro naipe. Vale também quando o baralho acaba no meio da sua compra sem vir o naipe. Se tiver coringa, pode gastar o coringa em vez de recolher."],
-    ["Reta final (anti-infinito)", "Com mais de 2 jogadores, quando o baralho acabou e sobrarem menos cartas nas mãos do que jogadores na mesa — cartas de menos pra fechar outra vaza completa — a partida encerra na hora: quem ainda tem cartas soma a mão aos seus pontos, 1 ponto por carta. Se só um jogador tiver cartas, elas também viram pontos pra ele. Se a partida encerrar com um pote de empate ainda pendente, sem cartas pra disputá-lo, o pote fica com quem jogou primeiro a maior carta da última vaza empatada."],
-    ["Relógio da jogada", "Cada jogada tem no máximo 15 segundos (7 no modo relâmpago, escolhido ao criar a sala). O círculo sobre o jogador da vez mostra o tempo restante. Você pode jogar, comprar ou recolher a qualquer momento da sua vez — o relógio é só o limite. Se o tempo estourar, a jogada é automática: quem tem o naipe joga a maior carta do naipe; quem não tem compra automaticamente até vir o naipe e joga; sem baralho e sem o naipe, recolhe a vaza e abre outra."],
+    ["Empate na maior carta", "Com vários baralhos, a maior carta da vaza pode ser jogada duas ou mais vezes (inclusive dois coringas). Nesse caso ninguém leva a vaza: as cartas ficam acumuladas no pote da mesa e o jogo continua. Quem jogou a maior carta primeiro abre a rodada seguinte, podendo jogar carta de outro naipe. Quem vencer essa rodada fica com todas as cartas — as da vaza empatada que acumulou e as da nova rodada. Se empatar de novo, acumula outra vez, sem limite, até alguém fazer. O pote aparece na mesa com a quantidade de cartas em jogo. Se o empate acontecer justamente na última vaza, não há rodada seguinte: a vaza e o pote ficam com quem jogou a maior carta primeiro."],
+    ["Fim do baralho", "Se todas as cartas do baralho forem compradas e, na sua vez, você não tiver o naipe da vaza, você recolhe as cartas da vaza — e o pote acumulado de empates, se houver — somando 1 ponto por carta, e abre outra vaza com uma carta de outro naipe. Vale também quando o baralho acaba no meio da sua compra sem vir o naipe. Se tiver coringa, pode gastar o coringa em vez de recolher. Se alguém já zerou a mão nesta vaza, recolher resolve a última vaza e encerra a partida, sem abrir outra."],
+    ["Zerou a mão, acabou", "Assim que o primeiro jogador jogar a última carta da mão, aquela vira a última vaza da partida: quem ainda deve carta nela joga normalmente (comprando até o naipe, gastando coringa ou recolhendo, se for o caso), a vaza é resolvida e o pote acumulado vai pra quem vencer essa última vaza. Depois disso a partida encerra na hora — ninguém compra a carta pós-vaza nem abre outra rodada. As cartas que sobrarem nas mãos dos outros viram 1 ponto cada pro dono, e cartas ainda no baralho não valem pontos. A tela final mostra quem zerou a mão e como os pontos fecharam."],
+    ["Relógio da jogada", "Cada jogada tem no máximo 15 segundos (7 no modo relâmpago, escolhido ao criar a sala). O círculo sobre o jogador da vez mostra o tempo restante. Você pode jogar, comprar ou recolher a qualquer momento da sua vez — o relógio é só o limite. Se o tempo estourar, a jogada é automática: quem tem o naipe joga a maior carta do naipe; quem não tem compra automaticamente até vir o naipe e joga; sem baralho e sem o naipe, recolhe a vaza e abre outra. Na última vaza vale o mesmo: o relógio e os robôs jogam a carta devida e a partida encerra — nada continua depois do fim."],
     ["Entrar no meio", "Amigo que entrar com o código durante a partida assiste como espectador e entra jogando na próxima partida ou revanche."],
-    ["Vitória", "Quando baralho e mãos acabarem, quem tiver mais pontos é o Rei do Monte. Empate nos pontos divide a coroa."],
+    ["Vitória", "Zerar a mão encerra a partida, mas não garante a coroa: depois da última vaza resolvida e das mãos restantes contadas, quem tiver mais pontos é o Rei do Monte. Empate nos pontos divide a coroa."],
   ];
   return (
     <Modal title="Como jogar" onClose={onClose}>
@@ -2530,7 +2620,9 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
           <h3 className="font-display">
             {room.lastTrick.tied
               ? lastWinner
-                ? `Última vaza (${room.lastTrick.number}) — empate na maior carta; o pote de ${room.lastTrick.potCards} cartas ficou com ${lastWinner.name}, que jogou a maior primeiro`
+                ? room.endSummary?.tiedFinalTrick && room.endSummary.finalTrickPoints > 0
+                  ? `Última vaza (${room.lastTrick.number}) — empate na maior carta; ela (${room.endSummary.finalTrickPoints})${room.endSummary.potPoints > 0 ? ` + o pote (${room.endSummary.potPoints})` : ""} ficou com ${lastWinner.name}, que jogou a maior primeiro`
+                  : `Última vaza (${room.lastTrick.number}) — empate na maior carta; o pote de ${room.lastTrick.potCards} cartas ficou com ${lastWinner.name}, que jogou a maior primeiro`
                 : `Última vaza (${room.lastTrick.number}) — empate na maior carta: pote de ${room.lastTrick.potCards} cartas em jogo`
               : `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} levou (+${room.lastTrick.potCards} pontos)`}
           </h3>

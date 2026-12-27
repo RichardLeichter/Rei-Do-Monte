@@ -6,15 +6,24 @@
 // - The trick leader plays any card and sets the suit; the others must
 //   follow that suit. Highest card of the suit wins the trick and takes
 //   every played card into their pile; the winner leads the next trick.
-// - After each trick everyone draws 1 card (while the deck lasts).
+// - After each trick everyone draws 1 card (while the deck lasts) —
+//   except after the final trick (below): nobody draws, the match ends.
 // - A player without the led suit must buy cards until they get one of
 //   the suit — and then they are forced to play that card.
 // - The joker can be played on any suit and is the ONLY optional card:
 //   with the suit in hand you may play the joker instead; without the
 //   suit you may play the joker instead of buying. The joker is the
 //   strongest card of the trick.
-// - End: when deck and hands run out, whoever has the most cards in
-//   their pile wins (ties share the crown).
+// - End: as soon as the FIRST player empties their hand, the match
+//   ends. The trick in progress is still resolved first — everyone who
+//   still owes a card in it plays (buying/joker/collecting as usual) —
+//   the accumulated pot goes to whoever wins that final trick, and the
+//   cards left in the other hands score 1 point each for their owner
+//   (same accounting as the old anti-infinite sweep, so no point in
+//   play is created or lost; cards still in the deck score nothing).
+//   Zeroing the hand ends the match but does not by itself win it:
+//   whoever has the most points after that accounting is Rei do Monte
+//   (ties share the crown).
 //
 // Clarified edge cases (also stated in the in-game rules):
 // - Tie at the top (the highest card played twice or more in the same
@@ -25,22 +34,25 @@
 //   whole pot plus the new trick's cards (1 point per card). Repeated
 //   ties keep accumulating, without limit, until someone wins a trick.
 //   Everyone still draws 1 card after a tied trick, as after any trick.
-// - If the game must end with a pot still pending (no cards left to
-//   dispute it, or the anti-infinite sweep), the pot goes to the player
-//   who first played the tied highest card of the last tied trick.
-//   Collecting a trick (deck exhausted, no suit) also collects the pot.
+// - If the FINAL trick itself ties at the top, there is no next trick
+//   to dispute the pot: the final trick plus the whole accumulated pot
+//   go to the player who first played the tied highest card (the same
+//   pending-pot rule as before). Collecting the final trick (deck
+//   exhausted, no suit) also collects the pot and ends the match
+//   instead of opening another trick.
 // - If the leader opens with a joker, the next suited card defines the
 //   suit everyone must follow; the joker stays the strongest card.
 // - If the deck is exhausted (including running out mid-buy) and the
 //   player whose turn it is has no card of the led suit, they collect
 //   the trick into their own pile and open a new trick with a card of
 //   another suit (a joker may be spent instead of collecting).
-// - Anti-infinite endgame: with more than 2 players, once the deck is
-//   empty and fewer cards remain in hands than there are players in
-//   the match (not enough for one more full trick), every remaining
-//   hand goes straight to its owner's pile — 1 point per card — and
-//   the game ends. The same sweep applies when only one player still
-//   holds cards, at any table size.
+// - Legacy rooms saved before this rule may already have an empty hand
+//   mid-match (that player used to sit out and draw again). They are
+//   closed under the new rule: if a trick is in progress it is the
+//   final one; between tricks the match is finalized on the next
+//   action/tick, with any pending pot going to whoever first played
+//   the tied highest card and remaining hands scoring 1 point each.
+//   The old anti-infinite sweep remains only as that safety net.
 
 export type Suit = "spades" | "hearts" | "diamonds" | "clubs";
 export const SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs"];
@@ -75,6 +87,28 @@ export interface GameEvent {
   playerId: string | null;
   text: string;
   at: number;
+}
+
+/**
+ * Como a partida fechou, pra tela final declarar sem recalcular:
+ * quem zerou a mão primeiro, quem ficou com a última vaza e o pote,
+ * e quantos pontos cada mão restante rendeu ao dono (1 por carta).
+ */
+export interface EndSummary {
+  zeroedById: string | null;
+  finalTrickWinnerId: string | null;
+  /** Cartas da última vaza entregues ao vencedor dela. */
+  finalTrickPoints: number;
+  /** Cartas do pote acumulado entregues junto com a última vaza. */
+  potPoints: number;
+  /** A última vaza empatou no topo: vaza + pote foram pra quem jogou a maior primeiro. */
+  tiedFinalTrick: boolean;
+  /** A última vaza foi recolhida (baralho esgotado, sem o naipe). */
+  collectedFinalTrick: boolean;
+  /** Pontos da mão restante de cada jogador da partida (inclusive 0). */
+  handPoints: { playerId: string; points: number }[];
+  /** Cartas que sobraram no baralho: não valem pontos. */
+  deckLeft: number;
 }
 
 export type RoomStatus = "lobby" | "playing" | "finished";
@@ -112,6 +146,10 @@ export interface GameState {
     potCards?: number;
   } | null;
   winners: string[];
+  /** Primeiro jogador a zerar a mão: a vaza em andamento vira a última. Estados antigos podem não ter. */
+  zeroedById?: string | null;
+  /** Fechamento da partida (tela final). Estados antigos podem não ter. */
+  endSummary?: EndSummary | null;
   events: GameEvent[];
   eventSeq: number;
   version: number;
@@ -216,6 +254,8 @@ export function newRoom(code: string, hostName: string, maxPlayers: number, deck
     potLeaderId: null,
     lastTrick: null,
     winners: [],
+    zeroedById: null,
+    endSummary: null,
     events: [],
     eventSeq: 0,
     version: 0,
@@ -255,6 +295,8 @@ export function startGame(state: GameState): void {
   state.potLeaderId = null;
   state.lastTrick = null;
   state.winners = [];
+  state.zeroedById = null;
+  state.endSummary = null;
   for (const p of state.players) {
     p.hand = [];
     p.pile = 0;
@@ -288,6 +330,9 @@ export interface LegalInfo {
 export function legalInfo(state: GameState, player: PlayerT): LegalInfo {
   const none: LegalInfo = { playableIds: [], mustDraw: false, canDraw: false, forcedCardId: null, canCollect: false };
   if (state.status !== "playing" || state.turnId !== player.id) return none;
+  // Mão zerada não joga nem compra de volta: a vaza em andamento é a
+  // última e quem zerou só assiste ao fechamento dela.
+  if (player.hand.length === 0) return none;
   if (state.forcedCardId) {
     return { ...none, playableIds: [state.forcedCardId], forcedCardId: state.forcedCardId };
   }
@@ -311,6 +356,9 @@ export function legalInfo(state: GameState, player: PlayerT): LegalInfo {
 }
 
 export function drawCard(state: GameState, player: PlayerT): { ok: boolean; error?: string; drawn?: CardT; forced?: boolean } {
+  if (finalizeZeroedBetweenTricks(state)) {
+    return { ok: false, error: "A partida já encerrou: um jogador zerou a mão." };
+  }
   const info = legalInfo(state, player);
   if (!info.canDraw) return { ok: false, error: "Você não pode comprar agora." };
   const card = state.deck.pop();
@@ -329,12 +377,16 @@ export function drawCard(state: GameState, player: PlayerT): { ok: boolean; erro
 /**
  * Compra de uma vez até achar o naipe (um toque só): as cartas compradas
  * ficam na mão e a do naipe fica forçada. Se o baralho acabar antes,
- * devolve forced=false e o jogador recolhe a vaza e abre outra (canCollect).
+ * devolve forced=false e o jogador recolhe a vaza (canCollect) — abrindo
+ * outra, ou encerrando a partida se ela era a última.
  */
 export function drawUntilSuit(
   state: GameState,
   player: PlayerT,
 ): { ok: boolean; error?: string; drawn?: CardT; forced?: boolean; drawnCount?: number } {
+  if (finalizeZeroedBetweenTricks(state)) {
+    return { ok: false, error: "A partida já encerrou: um jogador zerou a mão." };
+  }
   const info = legalInfo(state, player);
   if (!info.canDraw) return { ok: false, error: "Você não pode comprar agora." };
   let count = 0;
@@ -401,10 +453,70 @@ function finishGame(state: GameState): void {
 }
 
 /**
- * Gatilho anti-infinito: baralho vazio, mais de 2 jogadores na partida e
- * menos cartas nas mãos do que jogadores — não dá pra fechar outra vaza
- * completa. Quem ainda tem cartas coloca a mão no próprio monte
- * (1 ponto por carta) e a partida termina.
+ * Quem zerou a mão primeiro e disparou o fim da partida. O registro
+ * (zeroedById) manda; em sala antiga, salva antes da regra e já com
+ * alguém de mão vazia na partida, vale o primeiro de mão vazia da mesa
+ * (espectador não conta: ele assiste de mão vazia a partida inteira).
+ */
+export function zeroedPlayer(state: GameState): PlayerT | undefined {
+  const active = activePlayers(state);
+  return (
+    active.find((p) => p.id === state.zeroedById) ??
+    active.find((p) => p.hand.length === 0)
+  );
+}
+
+/** A vaza em andamento é a última: alguém já zerou a mão nela (ou antes, sala antiga). */
+export function isFinalTrick(state: GameState): boolean {
+  return state.status === "playing" && !!zeroedPlayer(state);
+}
+
+/**
+ * Fecha a partida depois da última vaza já resolvida (vencedor dela e
+ * pote já entregues por quem chamou): as cartas que sobraram nas mãos
+ * viram 1 ponto cada pro dono — o mesmo fechamento do anti-infinito,
+ * pra nenhum ponto em jogo sumir nem nascer —, o resumo fica gravado
+ * pra tela final e ninguém compra carta depois disso.
+ */
+function closeMatch(
+  state: GameState,
+  summary: Omit<EndSummary, "handPoints" | "deckLeft">,
+  headline: string,
+): void {
+  const handPoints = activePlayers(state).map((p) => {
+    const points = p.hand.length;
+    p.pile += points;
+    p.hand = [];
+    return { playerId: p.id, points };
+  });
+  state.zeroedById = summary.zeroedById;
+  state.endSummary = { ...summary, handPoints, deckLeft: state.deck.length };
+  state.trick = [];
+  state.ledSuit = null;
+  state.forcedCardId = null;
+  state.pot = [];
+  state.potLeaderId = null;
+  state.leaderId = null;
+  const scored = handPoints.filter((h) => h.points > 0);
+  const handText =
+    scored.length > 0
+      ? ` Cartas restantes nas mãos viram pontos pro dono (1 ponto cada): ${scored
+          .map((h) => `${playerById(state, h.playerId)?.name ?? ""} +${h.points}`)
+          .join(", ")}.`
+      : " Ninguém ficou com cartas na mão.";
+  const deckText =
+    state.deck.length > 0
+      ? ` As ${state.deck.length} cartas ainda no baralho não valem pontos.`
+      : "";
+  pushEvent(state, "system", summary.zeroedById, `${headline}${handText}${deckText}`);
+  finishGame(state);
+}
+
+/**
+ * Rede de segurança anti-infinito (salas antigas): baralho vazio, mais
+ * de 2 jogadores na partida e menos cartas nas mãos do que jogadores —
+ * não dá pra fechar outra vaza completa. Com a regra nova isso é
+ * alcançado só via estado antigo, porque mão vazia já encerra a partida.
  */
 export function endgameSweepNeeded(state: GameState): boolean {
   if (state.deck.length > 0) return false;
@@ -414,55 +526,72 @@ export function endgameSweepNeeded(state: GameState): boolean {
   return inHands > 0 && inHands < active.length;
 }
 
+/**
+ * Encerra sem vaza em andamento pra resolver (sala antiga entre vazas,
+ * ou anti-infinito): pote pendente sem disputa possível fica com quem
+ * jogou primeiro a maior carta da última vaza empatada, e as mãos
+ * restantes viram pontos no fechamento comum.
+ */
 function sweepRemainingHands(state: GameState, reason: string): void {
   const active = activePlayers(state);
-  const parts: string[] = [];
-  for (const p of active) {
-    if (p.hand.length > 0) {
-      p.pile += p.hand.length;
-      parts.push(`${p.name} +${p.hand.length}`);
-      p.hand = [];
-    }
-  }
-  // Pote pendente sem disputa possível: fica com quem jogou primeiro a
-  // maior carta da última vaza empatada.
   const pot = potOf(state);
+  let recipient: PlayerT | undefined;
   if (pot.length > 0) {
-    const recipient =
-      active.find((p) => p.id === state.potLeaderId) ?? active[0];
+    recipient = active.find((p) => p.id === state.potLeaderId) ?? active[0];
     if (recipient) {
       recipient.pile += pot.length;
-      parts.push(`${recipient.name} fica com o pote acumulado +${pot.length}`);
       if (state.lastTrick?.tied) {
         state.lastTrick = { ...state.lastTrick, winnerId: recipient.id, potCards: pot.length };
       }
     }
-    state.pot = [];
-    state.potLeaderId = null;
   }
-  state.trick = [];
-  state.ledSuit = null;
-  state.forcedCardId = null;
-  pushEvent(
+  const zeroed = zeroedPlayer(state);
+  closeMatch(
     state,
-    "system",
-    null,
-    parts.length > 0
-      ? `${reason} Cartas restantes viram pontos (1 ponto cada): ${parts.join(", ")}.`
+    {
+      zeroedById: zeroed?.id ?? null,
+      finalTrickWinnerId: recipient?.id ?? null,
+      finalTrickPoints: 0,
+      potPoints: pot.length,
+      tiedFinalTrick: pot.length > 0 && !!state.lastTrick?.tied,
+      collectedFinalTrick: false,
+    },
+    recipient && pot.length > 0
+      ? `${reason} O pote acumulado (+${pot.length}) fica com ${recipient.name}, que jogou a maior carta empatada primeiro.`
       : reason,
   );
-  finishGame(state);
+}
+
+/**
+ * Sala antiga (antes da regra) entre vazas já com alguém de mão vazia:
+ * não há vaza em andamento pra resolver, então a partida finaliza na
+ * hora — pote pendente e mãos restantes fecham a conta. Com vaza em
+ * andamento não faz nada: ela é a última e se resolve jogando.
+ * Devolve true se encerrou a partida agora.
+ */
+export function finalizeZeroedBetweenTricks(state: GameState): boolean {
+  if (state.status !== "playing" || state.trick.length > 0) return false;
+  const zeroed = zeroedPlayer(state);
+  if (!zeroed) return false;
+  sweepRemainingHands(state, `${zeroed.name} zerou a mão e a partida encerrou.`);
+  return true;
 }
 
 /**
  * Baralho esgotado e sem o naipe na vez: recolhe as cartas da vaza pro
  * próprio monte e abre outra vaza com carta de outro naipe (a mão não
- * tem o naipe antigo, então qualquer carta com naipe serve). Se restarem
- * cartas de menos pra continuar (anti-infinito), as mãos vão pros montes.
+ * tem o naipe antigo, então qualquer carta com naipe serve). Se alguém
+ * já zerou a mão nesta vaza, recolher resolve a última vaza (com o
+ * pote) e encerra a partida em vez de abrir outra.
  */
 export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; error?: string } {
+  if (finalizeZeroedBetweenTricks(state)) {
+    return { ok: false, error: "A partida já encerrou: um jogador zerou a mão." };
+  }
   const info = legalInfo(state, player);
   if (!info.canCollect) return { ok: false, error: "Você não pode recolher a vaza agora." };
+  const zeroed = zeroedPlayer(state);
+  const trickCount = state.trick.length;
   const potCount = potOf(state).length;
   const taken = state.trick.length + potCount;
   player.pile += taken;
@@ -479,9 +608,13 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
     state,
     "collect",
     player.id,
-    potCount > 0
-      ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} e o pote acumulado (+${taken} pontos) e abre outra.`
-      : `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} (+${taken} pontos) e abre outra.`,
+    zeroed
+      ? potCount > 0
+        ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a última vaza e o pote acumulado (+${taken} pontos).`
+        : `${player.name} não tinha o naipe e o baralho acabou — recolheu a última vaza (+${taken} pontos).`
+      : potCount > 0
+        ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} e o pote acumulado (+${taken} pontos) e abre outra.`
+        : `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} (+${taken} pontos) e abre outra.`,
   );
   state.pot = [];
   state.potLeaderId = null;
@@ -489,6 +622,21 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
   state.ledSuit = null;
   state.forcedCardId = null;
   state.trickNumber += 1;
+  if (zeroed) {
+    closeMatch(
+      state,
+      {
+        zeroedById: zeroed.id,
+        finalTrickWinnerId: player.id,
+        finalTrickPoints: trickCount,
+        potPoints: potCount,
+        tiedFinalTrick: false,
+        collectedFinalTrick: true,
+      },
+      `${zeroed.name} zerou a mão — a última vaza foi recolhida e a partida encerrou, sem compra depois dela.`,
+    );
+    return { ok: true };
+  }
   if (endgameSweepNeeded(state)) {
     sweepRemainingHands(state, "Sobraram cartas de menos pra fechar outra vaza completa.");
     return { ok: true };
@@ -504,12 +652,30 @@ function resolveTrick(state: GameState): void {
   const potBefore = potOf(state).length;
   const trickCount = state.trick.length;
   const tied = contenders.length > 1;
+  // Alguém zerou a mão nesta vaza (ou já estava zerado, sala antiga):
+  // esta é a última — resolve, entrega vaza + pote e encerra, sem a
+  // compra pós-vaza que refaria a mão de quem zerou.
+  const zeroed = zeroedPlayer(state);
   // Empate: ninguém leva — a vaza acumula no pote e quem jogou a maior
-  // carta primeiro abre a próxima, podendo trocar o naipe. Vitória:
-  // leva a vaza + todo o pote acumulado.
+  // carta primeiro abre a próxima, podendo trocar o naipe. Na última
+  // vaza não há próxima: vaza + pote ficam com quem jogou a maior
+  // primeiro. Vitória: leva a vaza + todo o pote acumulado.
   const opener = playerById(state, firstTop.playerId) as PlayerT;
 
-  if (tied) {
+  if (tied && zeroed) {
+    const total = potBefore + trickCount;
+    opener.pile += total;
+    state.lastTrick = {
+      number: state.trickNumber,
+      plays: state.trick,
+      winnerId: opener.id,
+      ledSuit: state.ledSuit,
+      tied: true,
+      potCards: total,
+    };
+    state.pot = [];
+    state.potLeaderId = null;
+  } else if (tied) {
     state.pot = [...potOf(state), ...state.trick];
     state.potLeaderId = opener.id;
     state.lastTrick = {
@@ -540,6 +706,40 @@ function resolveTrick(state: GameState): void {
   state.ledSuit = null;
   state.forcedCardId = null;
   state.trickNumber += 1;
+
+  if (zeroed) {
+    // Última vaza resolvida: nada de compra pós-vaza nem próxima vaza.
+    if (tied) {
+      pushEvent(
+        state,
+        "tie",
+        opener.id,
+        `Empate na maior carta (${cardLabel(firstTop.card)}) na última vaza! Sem próxima vaza pra disputar, ela e o pote acumulado (+${potBefore + trickCount} pontos) ficam com ${opener.name}, que jogou a maior primeiro.`,
+      );
+    } else if (potBefore > 0) {
+      pushEvent(
+        state,
+        "trick",
+        opener.id,
+        `${opener.name} levou a última vaza e o pote acumulado (+${potBefore + trickCount} pontos: ${potBefore} do empate + ${trickCount} desta vaza).`,
+      );
+    } else {
+      pushEvent(state, "trick", opener.id, `${opener.name} levou a última vaza (+${trickCount} pontos).`);
+    }
+    closeMatch(
+      state,
+      {
+        zeroedById: zeroed.id,
+        finalTrickWinnerId: opener.id,
+        finalTrickPoints: trickCount,
+        potPoints: potBefore,
+        tiedFinalTrick: tied,
+        collectedFinalTrick: false,
+      },
+      `${zeroed.name} zerou a mão — a última vaza foi resolvida e a partida encerrou, sem compra depois dela.`,
+    );
+    return;
+  }
 
   // Everyone in the match draws 1 card after the trick — tied or not —
   // starting from whoever opens the next one (spectators only watch).
@@ -615,6 +815,9 @@ function resolveTrick(state: GameState): void {
 }
 
 export function playCard(state: GameState, player: PlayerT, cardId: string): { ok: boolean; error?: string } {
+  if (finalizeZeroedBetweenTricks(state)) {
+    return { ok: false, error: "A partida já encerrou: um jogador zerou a mão." };
+  }
   const info = legalInfo(state, player);
   if (!info.playableIds.includes(cardId)) {
     return { ok: false, error: "Essa carta não pode ser jogada agora." };
@@ -630,6 +833,17 @@ export function playCard(state: GameState, player: PlayerT, cardId: string): { o
     pushEvent(state, "joker", player.id, `${player.name} jogou um CORINGA!`);
   } else {
     pushEvent(state, "play", player.id, `${player.name} jogou ${cardLabel(card)}.`);
+  }
+  // Zerou a mão: o primeiro a zerar dispara o fim — quem ainda deve
+  // carta nesta vaza joga, ela é resolvida e a partida encerra.
+  if (player.hand.length === 0 && !state.zeroedById) {
+    state.zeroedById = player.id;
+    pushEvent(
+      state,
+      "system",
+      player.id,
+      `${player.name} zerou a mão! Esta é a última vaza: quem ainda deve carta joga, a vaza é resolvida e a partida encerra.`,
+    );
   }
 
   // Next player who still owes a card in this trick (empty hands sit out).
@@ -664,8 +878,10 @@ export function cardLabel(card: CardT): string {
  * - não tem: compra automaticamente até vir o naipe e joga essa carta;
  * - abrindo a vaza: maior carta com naipe (coringa só se for o que há);
  * - baralho esgotado sem o naipe: recolhe a vaza e abre outra.
+ * Na última vaza joga a carta devida normalmente; depois do fim, nada.
  */
 export function autoPlayTurn(state: GameState): boolean {
+  if (finalizeZeroedBetweenTricks(state)) return true;
   if (state.status !== "playing" || !state.turnId) return false;
   const player = playerById(state, state.turnId);
   if (!player || player.hand.length === 0) return false;
@@ -699,7 +915,7 @@ export function autoPlayTurn(state: GameState): boolean {
   // maior carta de outro naipe (coringa só se for o que há).
   if (legalInfo(state, player).canCollect) {
     if (!collectTrick(state, player).ok) return false;
-    if (state.status !== "playing") return true; // anti-infinito encerrou
+    if (state.status !== "playing") return true; // última vaza recolhida: partida encerrada
     const lead = [...player.hand.filter((c) => c.suit !== null)].sort(byRankDesc)[0]
       ?? player.hand.find((c) => c.suit === null);
     return lead ? playCard(state, player, lead.id).ok : false;
@@ -708,8 +924,13 @@ export function autoPlayTurn(state: GameState): boolean {
   return fallback ? playCard(state, player, fallback.id).ok : false;
 }
 
-/** Se o prazo da jogada atual estourou, executa a jogada automática. */
+/**
+ * Se o prazo da jogada atual estourou, executa a jogada automática.
+ * Sala antiga entre vazas com mão zerada finaliza na hora, sem esperar
+ * o prazo — o relógio nunca ressuscita uma partida que já devia ter acabado.
+ */
 export function enforceTurnTimeout(state: GameState, now = Date.now()): boolean {
+  if (finalizeZeroedBetweenTricks(state)) return true;
   if (state.status !== "playing" || !state.turnId) return false;
   if (state.turnDeadlineAt == null) {
     // Estado antigo sem prazo: conta a partir da última jogada.
@@ -727,8 +948,11 @@ export function enforceTurnTimeout(state: GameState, now = Date.now()): boolean 
  * - com o naipe: menor carta que vence a vaza; se não vence, a menor do naipe.
  * Empate no topo (ex.: carta forçada igual à maior) acumula no pote pelo
  * motor, e abrindo após um empate o robô joga a maior carta, de qualquer naipe.
+ * Na última vaza o robô joga/recolhe a carta devida e para: partida
+ * encerrada não volta a andar por tick de robô.
  */
 export function botStep(state: GameState): boolean {
+  if (finalizeZeroedBetweenTricks(state)) return true;
   if (state.status !== "playing" || !state.turnId) return false;
   const bot = playerById(state, state.turnId);
   if (!bot || !bot.isBot || bot.hand.length === 0) return false;
@@ -739,7 +963,8 @@ export function botStep(state: GameState): boolean {
   if (info.forcedCardId) return play(bot.hand.find((c) => c.id === info.forcedCardId));
   if (info.canCollect) {
     // Recolhe a vaza; a abertura da próxima vem no tick seguinte,
-    // pra todo mundo ver a recolhida na mesa.
+    // pra todo mundo ver a recolhida na mesa. Se era a última vaza,
+    // recolher encerra a partida e não há próximo tick de jogo.
     return collectTrick(state, bot).ok;
   }
   if (info.canDraw) {
@@ -750,7 +975,7 @@ export function botStep(state: GameState): boolean {
       return play(bot.hand.find((c) => c.id === state.forcedCardId));
     }
     // Baralho esgotado sem o naipe: recolhe a vaza e abre outra no
-    // próximo tick.
+    // próximo tick (ou encerra, se era a última).
     return collectTrick(state, bot).ok;
   }
 

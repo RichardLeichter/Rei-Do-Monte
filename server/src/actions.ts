@@ -20,6 +20,7 @@ import {
   collectTrick,
   drawUntilSuit,
   enforceTurnTimeout,
+  finalizeZeroedBetweenTricks,
   legalInfo,
   newRoom,
   playCard,
@@ -71,6 +72,21 @@ const roomViewSchema = z.object({
   potCount: z.number(),
   potLeaderId: z.string().nullable(),
   winners: z.array(z.string()),
+  /** Primeiro a zerar a mão: a vaza em andamento é a última. */
+  zeroedById: z.string().nullable(),
+  /** Como os pontos fecharam, pra tela final declarar. */
+  endSummary: z
+    .object({
+      zeroedById: z.string().nullable(),
+      finalTrickWinnerId: z.string().nullable(),
+      finalTrickPoints: z.number(),
+      potPoints: z.number(),
+      tiedFinalTrick: z.boolean(),
+      collectedFinalTrick: z.boolean(),
+      handPoints: z.array(z.object({ playerId: z.string(), points: z.number() })),
+      deckLeft: z.number(),
+    })
+    .nullable(),
   players: z.array(
     z.object({
       id: z.string(),
@@ -140,6 +156,8 @@ function buildView(state: GameState, me: PlayerT): RoomView {
     potCount: state.pot?.length ?? 0,
     potLeaderId: state.potLeaderId ?? null,
     winners: state.winners,
+    zeroedById: state.zeroedById ?? null,
+    endSummary: state.endSummary ?? null,
     players: state.players.map((p) => ({
       id: p.id,
       name: p.name,
@@ -327,7 +345,8 @@ export const Actions = {
       const loaded = await loadRoom(ctx, args.code);
       if (!loaded) throw new Error("Sala não encontrada.");
       const me = requirePlayer(loaded.state, args.token);
-      // Prazo estourado vale mesmo se ninguém chamou o tick.
+      // Prazo estourado vale mesmo se ninguém chamou o tick; sala antiga
+      // entre vazas com mão zerada também finaliza aqui.
       if (enforceTurnTimeout(loaded.state)) await saveRoom(ctx, loaded.state);
       return { room: buildView(loaded.state, me) };
     },
@@ -438,7 +457,7 @@ export const Actions = {
   }),
 
   playCard: defineAction({
-    description: "Joga uma carta da própria mão na hora (o relógio é só limite); retry com o mesmo actionId não duplica.",
+    description: "Joga uma carta da própria mão na hora (o relógio é só limite); quem zera a mão primeiro torna a vaza atual a última e encerra a partida ao resolvê-la. Retry com o mesmo actionId não duplica.",
     request: z.object({ code: codeSchema, token: tokenSchema, cardId: z.string(), actionId: z.string().max(64).optional() }),
     response: z.object({ ok: z.boolean(), error: z.string().nullable(), room: roomViewSchema.nullable() }),
     async handler(ctx, args) {
@@ -453,6 +472,10 @@ export const Actions = {
       }
       if (alreadyProcessed(state, args.actionId)) {
         return { ok: true, error: null, room: buildView(state, me) };
+      }
+      if (finalizeZeroedBetweenTricks(state)) {
+        await saveRoom(ctx, state);
+        return { ok: false, error: "A partida já encerrou: um jogador zerou a mão.", room: buildView(state, me) };
       }
       if (enforceTurnTimeout(state)) {
         await saveRoom(ctx, state);
@@ -494,6 +517,10 @@ export const Actions = {
           : null;
         return { ok: true, error: null, drawn: forcedCard, forced: !!forcedCard, drawnCount: 0, room: view };
       }
+      if (finalizeZeroedBetweenTricks(state)) {
+        await saveRoom(ctx, state);
+        return { ok: false, error: "A partida já encerrou: um jogador zerou a mão.", drawn: null, forced: false, drawnCount: 0, room: buildView(state, me) };
+      }
       if (enforceTurnTimeout(state)) {
         await saveRoom(ctx, state);
         return { ok: false, error: "Tempo esgotado: a jogada foi automática.", drawn: null, forced: false, drawnCount: 0, room: buildView(state, me) };
@@ -514,7 +541,7 @@ export const Actions = {
   }),
 
   collectTrick: defineAction({
-    description: "Baralho esgotado e sem o naipe na vez: recolhe as cartas da vaza (e o pote acumulado de empates, se houver) somando 1 ponto por carta e abre outra com outro naipe.",
+    description: "Baralho esgotado e sem o naipe na vez: recolhe as cartas da vaza (e o pote acumulado de empates, se houver) somando 1 ponto por carta e abre outra com outro naipe; se alguém já zerou a mão nesta vaza, recolher encerra a partida.",
     request: z.object({ code: codeSchema, token: tokenSchema, actionId: z.string().max(64).optional() }),
     response: z.object({ ok: z.boolean(), error: z.string().nullable(), room: roomViewSchema.nullable() }),
     async handler(ctx, args) {
@@ -529,6 +556,10 @@ export const Actions = {
       }
       if (alreadyProcessed(state, args.actionId)) {
         return { ok: true, error: null, room: buildView(state, me) };
+      }
+      if (finalizeZeroedBetweenTricks(state)) {
+        await saveRoom(ctx, state);
+        return { ok: false, error: "A partida já encerrou: um jogador zerou a mão.", room: buildView(state, me) };
       }
       if (enforceTurnTimeout(state)) {
         await saveRoom(ctx, state);
@@ -668,6 +699,8 @@ export const Actions = {
       state.forcedCardId = null;
       state.turnDeadlineAt = null;
       state.winners = [];
+      state.zeroedById = null;
+      state.endSummary = null;
       for (const p of state.players) {
         p.hand = [];
         p.pile = 0;
