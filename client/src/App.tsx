@@ -1046,7 +1046,11 @@ function Home(props: {
   useEffect(() => {
     if (props.inviteCode) {
       setCode(props.inviteCode);
-      joinRef.current?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+      // No celular o caminho de entrada fica longe: rola até ele. No
+      // PC/TV está tudo na tela, sem esconder o herói.
+      if (window.innerWidth < 1024) {
+        joinRef.current?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+      }
     }
   }, [props.inviteCode]);
 
