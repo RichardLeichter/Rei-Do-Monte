@@ -14,13 +14,17 @@ const SUPABASE_URL =
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
 
 async function rpc<T>(fn: string, body: Record<string, unknown>): Promise<T> {
+  // Chaves novas do Supabase (sb_secret_...) não são JWT: vão só no header
+  // apikey. Mandar também como Bearer faz o PostgREST tratar a chamada como
+  // anon e negar a função. Só a chave legada (JWT eyJ...) vai no Bearer.
+  const headers: Record<string, string> = {
+    apikey: SERVICE_KEY,
+    "Content-Type": "application/json",
+  };
+  if (SERVICE_KEY.startsWith("eyJ")) headers.Authorization = `Bearer ${SERVICE_KEY}`;
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: "POST",
-    headers: {
-      apikey: SERVICE_KEY,
-      Authorization: `Bearer ${SERVICE_KEY}`,
-      "Content-Type": "application/json",
-    },
+    headers,
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Supabase ${fn}: ${res.status} ${await res.text()}`);
