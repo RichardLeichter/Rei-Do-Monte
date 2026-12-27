@@ -383,3 +383,90 @@ a:focus-visible {
     min-height: 2rem;
   }
 }
+
+/* Mesa viva: nuvens e raios se mexendo devagar atrás de tudo, sem
+   distrair. Fica atrás do conteúdo (z-index negativo dentro da página)
+   e some com prefers-reduced-motion. */
+.pop-page {
+  position: relative;
+  isolation: isolate;
+}
+.living-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.living-rays {
+  position: absolute;
+  left: 50%;
+  top: -55vmax;
+  width: 130vmax;
+  height: 130vmax;
+  margin-left: -65vmax;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 255, 255, 0.09) 0deg 7deg,
+    transparent 7deg 16deg
+  );
+  -webkit-mask-image: radial-gradient(circle, black 0%, transparent 62%);
+  mask-image: radial-gradient(circle, black 0%, transparent 62%);
+  animation: living-rays-spin 140s linear infinite;
+}
+@keyframes living-rays-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.living-cloud {
+  position: absolute;
+  width: 180px;
+  height: 52px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    44px -20px 0 -8px rgba(255, 255, 255, 0.2),
+    92px -8px 0 -14px rgba(255, 255, 255, 0.16),
+    -38px -12px 0 -16px rgba(255, 255, 255, 0.14);
+  animation: living-cloud-drift 95s ease-in-out infinite alternate;
+}
+.cloud-a { left: -60px; top: 9%; animation-duration: 105s; }
+.cloud-b { right: -80px; top: 22%; transform: scale(0.72); animation-duration: 125s; animation-delay: -40s; }
+.cloud-c { left: -90px; top: 58%; transform: scale(0.85); animation-duration: 115s; animation-delay: -70s; }
+.cloud-d { right: -50px; top: 78%; transform: scale(0.6); animation-duration: 90s; animation-delay: -25s; }
+@keyframes living-cloud-drift {
+  from { translate: -4vw 0; }
+  to { translate: 9vw 1.2vh; }
+}
+
+/* Herói da tela inicial: leque de 3 cartas que cresce com a tela
+   (celular em pé, PC e TV) sem cortar. */
+.hero-fan .hero-card {
+  filter: drop-shadow(4px 6px 0 rgba(10, 10, 10, 0.35));
+  transition: transform 0.25s ease;
+}
+@media (min-width: 1024px) {
+  .hero-fan { transform: scale(1.22); }
+}
+@media (min-width: 1536px) {
+  .hero-fan { transform: scale(1.45); }
+}
+@media (max-width: 380px) {
+  .hero-fan { transform: scale(0.86); }
+}
+
+/* Foco de navegação (teclado/controle): anel grosso e salto leve,
+   impossível de perder de vista na TV. */
+.nav-focused {
+  outline: 4px solid var(--accent2) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.85), 4px 4px 0 rgba(10, 10, 10, 0.85) !important;
+  position: relative;
+  z-index: 5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .living-rays, .living-cloud { animation: none; }
+  .hero-fan .hero-card { transition: none; }
+}

@@ -15,6 +15,8 @@ type ActionDef<R, S> = { description: string; request: z.ZodType<R>; response: z
 function defineAction<R, S>(def: ActionDef<R, S>): ActionDef<R, S> { return def; }
 import {
   BOT_NAMES,
+  CHAMPIONSHIP_MATCHES,
+  GAME_MODES,
   THEMES,
   botStep,
   collectTrick,
@@ -22,20 +24,33 @@ import {
   enforceTurnTimeout,
   finalizeZeroedBetweenTricks,
   legalInfo,
+  modeOf,
   newRoom,
   playCard,
+  pointsForPlays,
+  potOf,
   playerById,
   pushEvent,
   randId,
   roomCode,
   startGame,
   turnMsOf,
+  type GameMode,
   type GameState,
   type PlayerT,
   type ThemeId,
 } from "./game";
 
 const themeSchema = z.enum(["monte", "marmore", "taverna", "neon", "pergaminho"]);
+const modeSchema = z.enum([
+  "classico",
+  "duplas",
+  "sem-coringa",
+  "coringa-maluco",
+  "curta",
+  "sobrevivencia",
+  "campeonato",
+]);
 const nameSchema = z.string().trim().min(1, "Escolha um nome para jogar.").max(20);
 const codeSchema = z.string().trim().min(4).max(8);
 const tokenSchema = z.string().min(1).max(64);
@@ -53,6 +68,10 @@ const roomViewSchema = z.object({
   maxPlayers: z.number(),
   decks: z.number(),
   theme: themeSchema,
+  mode: modeSchema,
+  /** Campeonato: partidas já fechadas e somadas; total é championshipMatches. */
+  champMatchesDone: z.number(),
+  championshipMatches: z.number(),
   deckCount: z.number(),
   trickNumber: z.number(),
   ledSuit: z.enum(["spades", "hearts", "diamonds", "clubs"]).nullable(),
@@ -67,9 +86,12 @@ const roomViewSchema = z.object({
       plays: z.array(z.object({ playerId: z.string(), card: cardSchema })),
       tied: z.boolean(),
       potCards: z.number(),
+      potCardCount: z.number(),
     })
     .nullable(),
   potCount: z.number(),
+  /** Pontos que o pote vale (coringa maluco: coringa no pote vale 2). */
+  potPoints: z.number(),
   potLeaderId: z.string().nullable(),
   winners: z.array(z.string()),
   /** Primeiro a zerar a mão: a vaza em andamento é a última. */
@@ -85,6 +107,8 @@ const roomViewSchema = z.object({
       collectedFinalTrick: z.boolean(),
       handPoints: z.array(z.object({ playerId: z.string(), points: z.number() })),
       deckLeft: z.number(),
+      survivorId: z.string().nullable(),
+      mode: modeSchema,
     })
     .nullable(),
   players: z.array(
@@ -97,6 +121,10 @@ const roomViewSchema = z.object({
       spectating: z.boolean(),
       pile: z.number(),
       tricks: z.number(),
+      team: z.number().nullable(),
+      eliminated: z.boolean(),
+      champPoints: z.number(),
+      champWins: z.number(),
     }),
   ),
   events: z.array(
@@ -137,6 +165,9 @@ function buildView(state: GameState, me: PlayerT): RoomView {
     maxPlayers: state.maxPlayers,
     decks: state.decks,
     theme: state.theme,
+    mode: modeOf(state),
+    champMatchesDone: state.champMatchesDone ?? 0,
+    championshipMatches: CHAMPIONSHIP_MATCHES,
     deckCount: state.deck.length,
     trickNumber: state.trickNumber,
     ledSuit: state.ledSuit,
@@ -151,13 +182,21 @@ function buildView(state: GameState, me: PlayerT): RoomView {
           plays: state.lastTrick.plays,
           tied: state.lastTrick.tied ?? false,
           potCards: state.lastTrick.potCards ?? state.lastTrick.plays.length,
+          potCardCount: state.lastTrick.potCardCount ?? state.lastTrick.plays.length,
         }
       : null,
     potCount: state.pot?.length ?? 0,
+    potPoints: pointsForPlays(state, potOf(state)),
     potLeaderId: state.potLeaderId ?? null,
     winners: state.winners,
     zeroedById: state.zeroedById ?? null,
-    endSummary: state.endSummary ?? null,
+    endSummary: state.endSummary
+      ? {
+          ...state.endSummary,
+          survivorId: state.endSummary.survivorId ?? null,
+          mode: state.endSummary.mode ?? modeOf(state),
+        }
+      : null,
     players: state.players.map((p) => ({
       id: p.id,
       name: p.name,
@@ -167,6 +206,10 @@ function buildView(state: GameState, me: PlayerT): RoomView {
       spectating: !!p.spectating,
       pile: p.pile,
       tricks: p.tricks,
+      team: p.team ?? null,
+      eliminated: !!p.eliminated,
+      champPoints: p.champPoints ?? 0,
+      champWins: p.champWins ?? 0,
     })),
     events: state.events.slice(-24),
     you: {
@@ -243,6 +286,10 @@ function addBotTo(state: GameState): PlayerT {
     hand: [],
     pile: 0,
     tricks: 0,
+    team: null,
+    eliminated: false,
+    champPoints: 0,
+    champWins: 0,
   };
   state.players.push(bot);
   pushEvent(state, "join", bot.id, `${name} (robô) sentou à mesa.`);
@@ -253,12 +300,13 @@ const okError = z.object({ ok: z.boolean(), error: z.string().nullable() });
 
 export const Actions = {
   createRoom: defineAction({
-    description: "Cria uma sala de Rei do Monte com código curto (15s por jogada ou 7s no relâmpago); opcionalmente já completa com robôs e começa (partida rápida).",
+    description: "Cria uma sala de Rei do Monte com código curto, modo de jogo (clássico, duplas 2x2, sem coringa, coringa maluco, partida curta, sobrevivência ou campeonato de 5 partidas) e ritmo (15s ou 7s relâmpago); opcionalmente já completa com robôs e começa (partida rápida).",
     request: z.object({
       name: nameSchema,
       maxPlayers: z.number().int().min(2).max(6).default(4),
-      decks: z.number().int().min(2).max(4).default(2),
+      decks: z.number().int().min(1).max(4).default(2),
       theme: themeSchema.default("monte"),
+      mode: modeSchema.default("classico"),
       quickBots: z.number().int().min(0).max(5).default(0),
       turnSeconds: z.union([z.literal(7), z.literal(15)]).default(15),
     }),
@@ -269,11 +317,15 @@ export const Actions = {
         if (!(await ctx.store.load(code))) break;
         code = roomCode();
       }
-      const maxPlayers = Math.max(args.maxPlayers, args.quickBots + 1);
-      const { state, host } = newRoom(code, args.name, maxPlayers, args.decks, args.theme as ThemeId, args.turnSeconds * 1000);
+      const mode = args.mode as GameMode;
+      // Duplas rápida é sempre você + 3 robôs; curta é sempre 1 baralho.
+      const quickBots = mode === "duplas" && args.quickBots > 0 ? 3 : args.quickBots;
+      const maxPlayers = mode === "duplas" ? 4 : Math.max(args.maxPlayers, quickBots + 1);
+      const decks = mode === "curta" ? 1 : Math.max(2, args.decks);
+      const { state, host } = newRoom(code, args.name, maxPlayers, decks, args.theme as ThemeId, args.turnSeconds * 1000, mode);
       host.viewerKey = viewerKey(ctx);
-      for (let i = 0; i < args.quickBots; i++) addBotTo(state);
-      if (args.quickBots > 0) startGame(state);
+      for (let i = 0; i < quickBots; i++) addBotTo(state);
+      if (quickBots > 0) startGame(state);
       if (!(await ctx.store.insert(state))) throw new Error("Não consegui criar a sala agora. Toque de novo.");
       return { code, token: host.token, playerId: host.id };
     },
@@ -303,7 +355,9 @@ export const Actions = {
         if (!key || existing.viewerKey !== key) {
           throw new Error("Esse nome já está na mesa. Se é você, volte pela mesma conta/aparelho onde entrou — ou escolha outro nome.");
         }
-        existing.token = randId(24);
+        // Reconexão da mesma identidade: mantém o token da cadeira (não
+        // rotaciona), pra outra aba/aparelho do mesmo jogador não cair.
+        if (!existing.token) existing.token = randId(24);
         pushEvent(state, "join", existing.id, `${existing.name} voltou à mesa.`);
         await saveRoom(ctx, state);
         return { code: state.code, token: existing.token, playerId: existing.id, rejoined: true, spectating: !!existing.spectating };
@@ -323,6 +377,10 @@ export const Actions = {
         spectating,
         pile: 0,
         tricks: 0,
+        team: null,
+        eliminated: false,
+        champPoints: 0,
+        champWins: 0,
       };
       state.players.push(player);
       if (spectating) {
@@ -353,13 +411,15 @@ export const Actions = {
   }),
 
   configureRoom: defineAction({
-    description: "Host ajusta jogadores, baralhos (no lobby) e o estilo pop do jogo (a qualquer momento).",
+    description: "Host ajusta modo de jogo, jogadores, baralhos e ritmo (no lobby), zera a tabela do campeonato e muda o estilo pop (a qualquer momento).",
     request: z.object({
       code: codeSchema,
       token: tokenSchema,
       maxPlayers: z.number().int().min(2).max(6).optional(),
-      decks: z.number().int().min(2).max(4).optional(),
+      decks: z.number().int().min(1).max(4).optional(),
       theme: themeSchema.optional(),
+      mode: modeSchema.optional(),
+      resetChampionship: z.boolean().optional(),
       turnSeconds: z.union([z.literal(7), z.literal(15)]).optional(),
     }),
     response: okError,
@@ -374,9 +434,35 @@ export const Actions = {
       }
       if (args.theme && THEMES.includes(args.theme as ThemeId)) state.theme = args.theme as ThemeId;
       if (state.status === "lobby") {
+        if (args.mode && GAME_MODES.includes(args.mode as GameMode) && args.mode !== modeOf(state)) {
+          state.mode = args.mode as GameMode;
+          // Trocar de modo zera a tabela do campeonato.
+          state.champMatchesDone = 0;
+          state.champCountedDone = 0;
+          for (const p of state.players) {
+            p.champPoints = 0;
+            p.champWins = 0;
+            p.team = null;
+            p.eliminated = false;
+          }
+          pushEvent(state, "system", null, `Modo de jogo da sala: ${args.mode}.`);
+        }
+        if (args.resetChampionship) {
+          state.champMatchesDone = 0;
+          state.champCountedDone = 0;
+          for (const p of state.players) {
+            p.champPoints = 0;
+            p.champWins = 0;
+          }
+          pushEvent(state, "system", null, "Tabela do campeonato zerada pelo dono da sala.");
+        }
+        const mode = modeOf(state);
         if (args.maxPlayers) state.maxPlayers = Math.max(args.maxPlayers, state.players.length);
         if (args.decks) state.decks = args.decks;
         if (args.turnSeconds) state.turnMs = args.turnSeconds * 1000;
+        if (mode === "duplas") state.maxPlayers = 4;
+        if (mode === "curta") state.decks = 1;
+        else if (state.decks < 2) state.decks = 2;
       }
       await saveRoom(ctx, state);
       return { ok: true, error: null };
@@ -450,6 +536,12 @@ export const Actions = {
         return { ok: false, error: "Só quem criou a sala pode começar." };
       }
       if (state.players.length < 2) return { ok: false, error: "Precisa de pelo menos 2 jogadores (adicione um robô!)." };
+      if (modeOf(state) === "duplas" && state.players.length !== 4) {
+        return {
+          ok: false,
+          error: `Duplas 2×2 precisa de exatamente 4 jogadores (agora são ${state.players.length}). Adicione robôs ou remova alguém no lobby.`,
+        };
+      }
       startGame(state);
       await saveRoom(ctx, state);
       return { ok: true, error: null };
@@ -706,6 +798,11 @@ export const Actions = {
         p.pile = 0;
         p.tricks = 0;
         p.spectating = false;
+        p.team = null;
+        p.eliminated = false;
+        // Campeonato: tabela e partidas somadas continuam na sala.
+        p.champPoints = p.champPoints ?? 0;
+        p.champWins = p.champWins ?? 0;
       }
       pushEvent(state, "system", null, "De volta ao lobby. Ajustem a mesa e joguem de novo!");
       await saveRoom(ctx, state);

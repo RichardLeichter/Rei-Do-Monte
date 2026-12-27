@@ -1,12 +1,51 @@
-import { QueryClient } from "@tanstack/react-query";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const spaceQueryClient = new QueryClient();
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
+import favicon16 from "./assets/favicon-16.png";
+import favicon32 from "./assets/favicon-32.png";
+import appleTouchIcon from "./assets/apple-touch-icon.png";
+import icon192 from "./assets/icon-192.png";
+import icon256 from "./assets/icon-256.png";
 
+// Favicon das 3 cartas em todos os tamanhos: o index.html já traz o 32
+// inline pro primeiro paint; aqui entram 16/32 (aba), 180 (tela inicial
+// do iOS) e o manifest (192/256) pra instalar/adicionar à tela inicial.
+function addIconLink(rel: string, href: string, sizes?: string) {
+  const link = document.createElement("link");
+  link.rel = rel;
+  link.type = "image/png";
+  if (sizes) link.setAttribute("sizes", sizes);
+  link.href = href;
+  document.head.appendChild(link);
+}
+addIconLink("icon", favicon16, "16x16");
+addIconLink("icon", favicon32, "32x32");
+addIconLink("apple-touch-icon", appleTouchIcon, "180x180");
+try {
+  const manifest = {
+    name: "Rei do Monte",
+    short_name: "Rei do Monte",
+    display: "standalone",
+    background_color: "#1296e0",
+    theme_color: "#1296e0",
+    icons: [
+      { src: new URL(icon192, document.baseURI).href, sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: new URL(icon256, document.baseURI).href, sizes: "256x256", type: "image/png", purpose: "any" },
+    ],
+  };
+  const manifestLink = document.createElement("link");
+  manifestLink.rel = "manifest";
+  manifestLink.href = URL.createObjectURL(
+    new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" }),
+  );
+  document.head.appendChild(manifestLink);
+} catch {
+  // Sem manifest o jogo abre igual; o favicon já está posto.
+}
 
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {

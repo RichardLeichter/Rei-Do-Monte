@@ -46,6 +46,22 @@
 //   player whose turn it is has no card of the led suit, they collect
 //   the trick into their own pile and open a new trick with a card of
 //   another suit (a joker may be spent instead of collecting).
+// Modes (chosen at room creation, changeable by the host in the lobby):
+// - classico: the rules above.
+// - duplas: exactly 4 players, partners opposite each other (seats 1+3
+//   vs 2+4); the crown goes to the pair with the highest summed points.
+// - sem-coringa: decks built without jokers.
+// - coringa-maluco: every joker taken in a trick/pot/collect scores 2
+//   points instead of 1 (jokers left in hand/deck at the close score as
+//   usual: hand 1, deck 0).
+// - curta: 1 deck, 5-card starting hands.
+// - sobrevivencia: emptying your hand does NOT end the match — with the
+//   deck gone and no post-trick draw to refill it, you are out. The last
+//   player still holding cards wins (pending pot goes to them); if
+//   everyone empties together, pile points break the tie.
+// - campeonato: classic rules, 5 matches in a row in the same room with
+//   points accumulating in a table; after the 5th, the highest total is
+//   champion and the next start resets the table.
 // - Legacy rooms saved before this rule may already have an empty hand
 //   mid-match (that player used to sit out and draw again). They are
 //   closed under the new rule: if a trick is in progress it is the
@@ -74,6 +90,14 @@ export interface PlayerT {
   spectating?: boolean;
   pile: number;
   tricks: number;
+  /** Duplas 2x2: 0 ou 1 (parceiros sentam frente a frente). Outros modos: null. */
+  team?: number | null;
+  /** Sobrevivência: ficou sem cartas com o baralho acabado e saiu da disputa. */
+  eliminated?: boolean;
+  /** Campeonato da sala: pontos acumulados das partidas já fechadas. */
+  champPoints?: number;
+  /** Campeonato da sala: partidas vencidas. */
+  champWins?: number;
 }
 
 export interface TrickPlay {
@@ -109,6 +133,64 @@ export interface EndSummary {
   handPoints: { playerId: string; points: number }[];
   /** Cartas que sobraram no baralho: não valem pontos. */
   deckLeft: number;
+  /** Sobrevivência: quem ficou por último com cartas (null se todos zeraram juntos). */
+  survivorId?: string | null;
+  /** Modo em que a partida foi jogada. */
+  mode?: GameMode;
+}
+
+/** Modos de jogo escolhíveis na criação da sala (clássico = regras originais). */
+export type GameMode =
+  | "classico"
+  | "duplas"
+  | "sem-coringa"
+  | "coringa-maluco"
+  | "curta"
+  | "sobrevivencia"
+  | "campeonato";
+export const GAME_MODES: GameMode[] = [
+  "classico",
+  "duplas",
+  "sem-coringa",
+  "coringa-maluco",
+  "curta",
+  "sobrevivencia",
+  "campeonato",
+];
+export const MODE_LABEL: Record<GameMode, string> = {
+  classico: "Clássico",
+  duplas: "Duplas 2×2",
+  "sem-coringa": "Sem coringa",
+  "coringa-maluco": "Coringa maluco",
+  curta: "Partida curta",
+  sobrevivencia: "Sobrevivência",
+  campeonato: "Campeonato da sala",
+};
+/** Campeonato da sala: número de partidas seguidas com pontos acumulados. */
+export const CHAMPIONSHIP_MATCHES = 5;
+
+export function modeOf(state: GameState): GameMode {
+  return state.mode && GAME_MODES.includes(state.mode) ? state.mode : "classico";
+}
+/** Cartas na mão inicial: 5 na partida curta, 3 nos demais modos. */
+export function handSizeOf(mode: GameMode): number {
+  return mode === "curta" ? 5 : 3;
+}
+/**
+ * Pontos de um conjunto de cartas levadas numa vaza/pote/recolhida:
+ * 1 por carta — no Coringa maluco, cada coringa levado vale 2.
+ */
+export function pointsForPlays(state: GameState, plays: TrickPlay[]): number {
+  const maluco = modeOf(state) === "coringa-maluco";
+  return plays.reduce((sum, t) => sum + (maluco && t.card.suit === null ? 2 : 1), 0);
+}
+/** Totais das duplas (índice = time). Fora do modo duplas devolve [0, 0]. */
+export function teamTotals(state: GameState): [number, number] {
+  const totals: [number, number] = [0, 0];
+  for (const p of state.players) {
+    if (p.team === 0 || p.team === 1) totals[p.team] += p.pile;
+  }
+  return totals;
 }
 
 export type RoomStatus = "lobby" | "playing" | "finished";
@@ -122,6 +204,12 @@ export interface GameState {
   maxPlayers: number;
   decks: number;
   theme: ThemeId;
+  /** Modo de jogo da sala. Estados antigos podem não ter (= clássico). */
+  mode?: GameMode;
+  /** Campeonato: partidas já fechadas e somadas (0..CHAMPIONSHIP_MATCHES). */
+  champMatchesDone?: number;
+  /** Campeonato: última partida já somada, pra nunca somar duas vezes. */
+  champCountedDone?: number;
   players: PlayerT[];
   deck: CardT[];
   trick: TrickPlay[];
@@ -142,8 +230,10 @@ export interface GameState {
     ledSuit: Suit | null;
     /** A vaza empatou no topo e foi pro pote. */
     tied?: boolean;
-    /** Empate: tamanho do pote acumulado. Vitória/recolhida: total de pontos levados (pote + vaza). */
+    /** Empate: pontos do pote acumulado. Vitória/recolhida: total de pontos levados (pote + vaza). */
     potCards?: number;
+    /** Empate: quantidade de cartas no pote (difere dos pontos no Coringa maluco). */
+    potCardCount?: number;
   } | null;
   winners: string[];
   /** Primeiro jogador a zerar a mão: a vaza em andamento vira a última. Estados antigos podem não ter. */
@@ -210,7 +300,7 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-export function buildDeck(decks: number): CardT[] {
+export function buildDeck(decks: number, includeJokers = true): CardT[] {
   const cards: CardT[] = [];
   for (let d = 0; d < decks; d++) {
     for (const suit of SUITS) {
@@ -218,13 +308,23 @@ export function buildDeck(decks: number): CardT[] {
         cards.push({ id: `${d}-${suit}-${rank}`, suit, rank });
       }
     }
-    cards.push({ id: `${d}-joker-1`, suit: null, rank: 15 });
-    cards.push({ id: `${d}-joker-2`, suit: null, rank: 15 });
+    if (includeJokers) {
+      cards.push({ id: `${d}-joker-1`, suit: null, rank: 15 });
+      cards.push({ id: `${d}-joker-2`, suit: null, rank: 15 });
+    }
   }
   return shuffle(cards);
 }
 
-export function newRoom(code: string, hostName: string, maxPlayers: number, decks: number, theme: ThemeId, turnMs: number = TURN_MS): { state: GameState; host: PlayerT } {
+export function newRoom(
+  code: string,
+  hostName: string,
+  maxPlayers: number,
+  decks: number,
+  theme: ThemeId,
+  turnMs: number = TURN_MS,
+  mode: GameMode = "classico",
+): { state: GameState; host: PlayerT } {
   const host: PlayerT = {
     id: randId(8),
     name: hostName,
@@ -234,14 +334,22 @@ export function newRoom(code: string, hostName: string, maxPlayers: number, deck
     hand: [],
     pile: 0,
     tricks: 0,
+    team: null,
+    eliminated: false,
+    champPoints: 0,
+    champWins: 0,
   };
   const state: GameState = {
     status: "lobby",
     code,
     hostId: host.id,
-    maxPlayers,
-    decks,
+    // Duplas é sempre 2x2; partida curta é sempre 1 baralho.
+    maxPlayers: mode === "duplas" ? 4 : maxPlayers,
+    decks: mode === "curta" ? 1 : decks,
     theme,
+    mode,
+    champMatchesDone: 0,
+    champCountedDone: 0,
     players: [host],
     deck: [],
     trick: [],
@@ -284,9 +392,22 @@ export function activePlayers(state: GameState): PlayerT[] {
 }
 
 export function startGame(state: GameState): void {
+  const mode = modeOf(state);
+  // Campeonato fechado (5 partidas somadas): começar de novo zera a tabela.
+  if (mode === "campeonato" && (state.champMatchesDone ?? 0) >= CHAMPIONSHIP_MATCHES) {
+    state.champMatchesDone = 0;
+    state.champCountedDone = 0;
+    for (const p of state.players) {
+      p.champPoints = 0;
+      p.champWins = 0;
+    }
+    pushEvent(state, "system", null, "Novo campeonato da sala: tabela zerada, 5 partidas pela frente!");
+  }
   // Espectadores entram jogando nesta partida (revanche/próxima).
   for (const p of state.players) p.spectating = false;
-  state.deck = buildDeck(state.decks);
+  if (mode === "curta") state.decks = 1;
+  if (mode === "duplas") state.maxPlayers = 4;
+  state.deck = buildDeck(state.decks, mode !== "sem-coringa");
   state.trick = [];
   state.ledSuit = null;
   state.forcedCardId = null;
@@ -297,12 +418,17 @@ export function startGame(state: GameState): void {
   state.winners = [];
   state.zeroedById = null;
   state.endSummary = null;
-  for (const p of state.players) {
+  state.players.forEach((p, idx) => {
     p.hand = [];
     p.pile = 0;
     p.tricks = 0;
-  }
-  for (let i = 0; i < 3; i++) {
+    p.eliminated = false;
+    // Duplas: parceiros frente a frente (lugares 1 e 3 contra 2 e 4).
+    p.team = mode === "duplas" ? idx % 2 : null;
+    p.champPoints = p.champPoints ?? 0;
+    p.champWins = p.champWins ?? 0;
+  });
+  for (let i = 0; i < handSizeOf(mode); i++) {
     for (const p of state.players) {
       const card = state.deck.pop();
       if (card) p.hand.push(card);
@@ -312,7 +438,16 @@ export function startGame(state: GameState): void {
   state.leaderId = leader?.id ?? null;
   state.status = "playing";
   setTurn(state, state.leaderId);
-  pushEvent(state, "system", null, `A partida começou! ${leader?.name ?? ""} abre a primeira vaza.`);
+  const champNote =
+    mode === "campeonato"
+      ? ` Campeonato da sala: partida ${(state.champMatchesDone ?? 0) + 1} de ${CHAMPIONSHIP_MATCHES}, pontos acumulam.`
+      : "";
+  pushEvent(
+    state,
+    "system",
+    null,
+    `A partida começou no modo ${MODE_LABEL[mode]}! ${leader?.name ?? ""} abre a primeira vaza.${champNote}`,
+  );
 }
 
 export interface LegalInfo {
@@ -438,7 +573,43 @@ function finishGame(state: GameState): void {
   state.status = "finished";
   setTurn(state, null);
   state.forcedCardId = null;
+  const mode = modeOf(state);
   const active = activePlayers(state);
+  if (mode === "duplas") {
+    // A coroa é da dupla: pontos somados dos parceiros.
+    const totals = teamTotals(state);
+    const best = Math.max(...totals);
+    const winningTeams = [0, 1].filter((t) => totals[t] === best);
+    state.winners = active.filter((p) => p.team !== null && p.team !== undefined && winningTeams.includes(p.team)).map((p) => p.id);
+    const names = active.filter((p) => state.winners.includes(p.id)).map((p) => p.name).join(" e ");
+    pushEvent(
+      state,
+      "win",
+      state.winners[0] ?? null,
+      winningTeams.length > 1
+        ? `Empate entre as duplas (${totals[0]} a ${totals[1]})! ${names} dividem a coroa.`
+        : `A dupla ${names} é a Rei do Monte com ${best} pontos somados (${totals[0]} a ${totals[1]})!`,
+    );
+    return;
+  }
+  if (mode === "sobrevivencia") {
+    // Vencedor já definido pelo fechamento (último com cartas, ou
+    // desempate por pontos se todos zeraram juntos).
+    if (state.winners.length === 0) {
+      const max = Math.max(...active.map((p) => p.pile));
+      state.winners = active.filter((p) => p.pile === max).map((p) => p.id);
+    }
+    const names = active.filter((p) => state.winners.includes(p.id)).map((p) => p.name).join(" e ");
+    pushEvent(
+      state,
+      "win",
+      state.winners[0] ?? null,
+      state.winners.length > 1
+        ? `Todos zeraram juntos! No desempate por pontos, ${names} dividem a coroa da sobrevivência.`
+        : `${names} sobreviveu por último e é o Rei do Monte!`,
+    );
+    return;
+  }
   const max = Math.max(...active.map((p) => p.pile));
   state.winners = active.filter((p) => p.pile === max).map((p) => p.id);
   const names = active.filter((p) => state.winners.includes(p.id)).map((p) => p.name).join(" e ");
@@ -450,6 +621,39 @@ function finishGame(state: GameState): void {
       ? `Empate no topo! ${names} dividem a coroa com ${max} pontos.`
       : `${names} é o Rei do Monte com ${max} pontos!`,
   );
+  if (mode === "campeonato") {
+    // Soma a partida na tabela uma única vez.
+    const done = state.champMatchesDone ?? 0;
+    if ((state.champCountedDone ?? 0) <= done) {
+      for (const p of active) {
+        p.champPoints = (p.champPoints ?? 0) + p.pile;
+        if (state.winners.includes(p.id)) p.champWins = (p.champWins ?? 0) + 1;
+      }
+      state.champMatchesDone = done + 1;
+      state.champCountedDone = done + 1;
+    }
+    const table = [...active]
+      .sort((a, b) => (b.champPoints ?? 0) - (a.champPoints ?? 0))
+      .map((p) => `${p.name} ${p.champPoints ?? 0}`)
+      .join(" · ");
+    if ((state.champMatchesDone ?? 0) >= CHAMPIONSHIP_MATCHES) {
+      const champMax = Math.max(...active.map((p) => p.champPoints ?? 0));
+      const champs = active.filter((p) => (p.champPoints ?? 0) === champMax).map((p) => p.name).join(" e ");
+      pushEvent(
+        state,
+        "system",
+        null,
+        `Campeonato da sala fechado (${CHAMPIONSHIP_MATCHES} partidas)! Campeão: ${champs} com ${champMax} pontos acumulados. Tabela: ${table}.`,
+      );
+    } else {
+      pushEvent(
+        state,
+        "system",
+        null,
+        `Campeonato da sala: partida ${state.champMatchesDone} de ${CHAMPIONSHIP_MATCHES} somada. Tabela: ${table}.`,
+      );
+    }
+  }
 }
 
 /**
@@ -459,6 +663,8 @@ function finishGame(state: GameState): void {
  * (espectador não conta: ele assiste de mão vazia a partida inteira).
  */
 export function zeroedPlayer(state: GameState): PlayerT | undefined {
+  // Sobrevivência inverte a regra: zerar a mão elimina, não encerra.
+  if (modeOf(state) === "sobrevivencia") return undefined;
   const active = activePlayers(state);
   return (
     active.find((p) => p.id === state.zeroedById) ??
@@ -490,7 +696,7 @@ function closeMatch(
     return { playerId: p.id, points };
   });
   state.zeroedById = summary.zeroedById;
-  state.endSummary = { ...summary, handPoints, deckLeft: state.deck.length };
+  state.endSummary = { ...summary, handPoints, deckLeft: state.deck.length, mode: modeOf(state) };
   state.trick = [];
   state.ledSuit = null;
   state.forcedCardId = null;
@@ -519,6 +725,8 @@ function closeMatch(
  * alcançado só via estado antigo, porque mão vazia já encerra a partida.
  */
 export function endgameSweepNeeded(state: GameState): boolean {
+  // Sobrevivência joga com quem ainda tem cartas, até sobrar um.
+  if (modeOf(state) === "sobrevivencia") return false;
   if (state.deck.length > 0) return false;
   const active = activePlayers(state);
   if (active.length <= 2) return false;
@@ -539,9 +747,9 @@ function sweepRemainingHands(state: GameState, reason: string): void {
   if (pot.length > 0) {
     recipient = active.find((p) => p.id === state.potLeaderId) ?? active[0];
     if (recipient) {
-      recipient.pile += pot.length;
+      recipient.pile += pointsForPlays(state, pot);
       if (state.lastTrick?.tied) {
-        state.lastTrick = { ...state.lastTrick, winnerId: recipient.id, potCards: pot.length };
+        state.lastTrick = { ...state.lastTrick, winnerId: recipient.id, potCards: pointsForPlays(state, pot), potCardCount: pot.length };
       }
     }
   }
@@ -552,12 +760,12 @@ function sweepRemainingHands(state: GameState, reason: string): void {
       zeroedById: zeroed?.id ?? null,
       finalTrickWinnerId: recipient?.id ?? null,
       finalTrickPoints: 0,
-      potPoints: pot.length,
+      potPoints: pointsForPlays(state, pot),
       tiedFinalTrick: pot.length > 0 && !!state.lastTrick?.tied,
       collectedFinalTrick: false,
     },
     recipient && pot.length > 0
-      ? `${reason} O pote acumulado (+${pot.length}) fica com ${recipient.name}, que jogou a maior carta empatada primeiro.`
+      ? `${reason} O pote acumulado (+${pointsForPlays(state, pot)} pontos) fica com ${recipient.name}, que jogou a maior carta empatada primeiro.`
       : reason,
   );
 }
@@ -571,10 +779,91 @@ function sweepRemainingHands(state: GameState, reason: string): void {
  */
 export function finalizeZeroedBetweenTricks(state: GameState): boolean {
   if (state.status !== "playing" || state.trick.length > 0) return false;
+  if (modeOf(state) === "sobrevivencia") {
+    // Entre vazas já com um só jogador com cartas (ou nenhum): fecha.
+    const withCards = activePlayers(state).filter((p) => p.hand.length > 0);
+    if (state.deck.length === 0 && withCards.length <= 1) {
+      closeSurvival(
+        state,
+        withCards.length === 1
+          ? `Só ${withCards[0]?.name} ficou com cartas na mão.`
+          : "Todos ficaram sem cartas ao mesmo tempo.",
+        { winnerId: withCards[0]?.id ?? null, finalTrickPoints: 0, tiedFinalTrick: false, collectedFinalTrick: false },
+      );
+      return true;
+    }
+    return false;
+  }
   const zeroed = zeroedPlayer(state);
   if (!zeroed) return false;
   sweepRemainingHands(state, `${zeroed.name} zerou a mão e a partida encerrou.`);
   return true;
+}
+
+/**
+ * Sobrevivência: marca quem ficou sem cartas com o baralho acabado
+ * (sem compra pós-vaza pra refazer a mão, está fora da disputa).
+ */
+function markEliminated(state: GameState): void {
+  if (modeOf(state) !== "sobrevivencia" || state.deck.length > 0) return;
+  for (const p of activePlayers(state)) {
+    if (p.hand.length === 0 && !p.eliminated) {
+      p.eliminated = true;
+      pushEvent(state, "system", p.id, `${p.name} ficou sem cartas e saiu da sobrevivência.`);
+    }
+  }
+}
+
+/**
+ * Fecha a Sobrevivência: sobrou um jogador com cartas (vence, e o pote
+ * pendente fica com ele) ou todos zeraram juntos (desempate por pontos
+ * do monte). As cartas restantes nas mãos viram pontos pro dono, como
+ * no fechamento comum, pra placar fechar a conta.
+ */
+function closeSurvival(
+  state: GameState,
+  headline: string,
+  final: { winnerId: string | null; finalTrickPoints: number; potPoints?: number; tiedFinalTrick: boolean; collectedFinalTrick: boolean },
+): void {
+  const active = activePlayers(state);
+  const pot = potOf(state);
+  const potPoints = final.potPoints ?? pointsForPlays(state, pot);
+  const withCards = active.filter((p) => p.hand.length > 0);
+  const survivor = withCards.length === 1 ? withCards[0] : undefined;
+  let potRecipient: PlayerT | undefined;
+  if (pot.length > 0) {
+    potRecipient = survivor ?? active.find((p) => p.id === state.potLeaderId) ?? active[0];
+    if (potRecipient) {
+      potRecipient.pile += potPoints;
+      if (state.lastTrick?.tied) {
+        state.lastTrick = { ...state.lastTrick, winnerId: potRecipient.id, potCards: potPoints, potCardCount: pot.length };
+      }
+    }
+  }
+  markEliminated(state);
+  if (survivor) {
+    state.winners = [survivor.id];
+  } else {
+    const max = Math.max(...active.map((p) => p.pile));
+    state.winners = active.filter((p) => p.pile === max).map((p) => p.id);
+  }
+  const potText =
+    pot.length > 0 && potRecipient
+      ? ` O pote acumulado (+${potPoints} pontos) ficou com ${potRecipient.name}.`
+      : "";
+  closeMatch(
+    state,
+    {
+      zeroedById: null,
+      finalTrickWinnerId: final.winnerId ?? potRecipient?.id ?? null,
+      finalTrickPoints: final.finalTrickPoints,
+      potPoints,
+      tiedFinalTrick: final.tiedFinalTrick,
+      collectedFinalTrick: final.collectedFinalTrick,
+      survivorId: survivor?.id ?? null,
+    },
+    `${headline}${potText}`,
+  );
 }
 
 /**
@@ -591,9 +880,12 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
   const info = legalInfo(state, player);
   if (!info.canCollect) return { ok: false, error: "Você não pode recolher a vaza agora." };
   const zeroed = zeroedPlayer(state);
-  const trickCount = state.trick.length;
-  const potCount = potOf(state).length;
-  const taken = state.trick.length + potCount;
+  const survival = modeOf(state) === "sobrevivencia";
+  const trickPlays = state.trick;
+  const potPlays = potOf(state);
+  const trickCount = pointsForPlays(state, trickPlays);
+  const potCount = pointsForPlays(state, potPlays);
+  const taken = trickCount + potCount;
   player.pile += taken;
   player.tricks += 1;
   state.lastTrick = {
@@ -603,6 +895,7 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
     ledSuit: state.ledSuit,
     tied: false,
     potCards: taken,
+    potCardCount: trickPlays.length + potPlays.length,
   };
   pushEvent(
     state,
@@ -622,6 +915,23 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
   state.ledSuit = null;
   state.forcedCardId = null;
   state.trickNumber += 1;
+  if (survival) {
+    markEliminated(state);
+    const withCards = activePlayers(state).filter((p) => p.hand.length > 0);
+    if (withCards.length <= 1) {
+      closeSurvival(
+        state,
+        withCards.length === 1
+          ? `Só ${withCards[0]?.name} ficou com cartas na mão.`
+          : "Todos ficaram sem cartas ao mesmo tempo.",
+        { winnerId: player.id, finalTrickPoints: trickCount, potPoints: potCount, tiedFinalTrick: false, collectedFinalTrick: true },
+      );
+    } else {
+      state.leaderId = player.id;
+      setTurn(state, player.id);
+    }
+    return { ok: true };
+  }
   if (zeroed) {
     closeMatch(
       state,
@@ -649,8 +959,9 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
 function resolveTrick(state: GameState): void {
   const contenders = topContenders(state);
   const firstTop = contenders[0] as TrickPlay;
-  const potBefore = potOf(state).length;
-  const trickCount = state.trick.length;
+  const potPlaysBefore = potOf(state);
+  const potBefore = pointsForPlays(state, potPlaysBefore);
+  const trickCount = pointsForPlays(state, state.trick);
   const tied = contenders.length > 1;
   // Alguém zerou a mão nesta vaza (ou já estava zerado, sala antiga):
   // esta é a última — resolve, entrega vaza + pote e encerra, sem a
@@ -672,6 +983,7 @@ function resolveTrick(state: GameState): void {
       ledSuit: state.ledSuit,
       tied: true,
       potCards: total,
+      potCardCount: potPlaysBefore.length + state.trick.length,
     };
     state.pot = [];
     state.potLeaderId = null;
@@ -684,7 +996,8 @@ function resolveTrick(state: GameState): void {
       winnerId: null,
       ledSuit: state.ledSuit,
       tied: true,
-      potCards: state.pot.length,
+      potCards: pointsForPlays(state, state.pot),
+      potCardCount: state.pot.length,
     };
   } else {
     const total = potBefore + trickCount;
@@ -697,6 +1010,7 @@ function resolveTrick(state: GameState): void {
       ledSuit: state.ledSuit,
       tied: false,
       potCards: total,
+      potCardCount: potPlaysBefore.length + state.trick.length,
     };
     state.pot = [];
     state.potLeaderId = null;
@@ -765,20 +1079,23 @@ function resolveTrick(state: GameState): void {
     leader = next;
   }
   const withCards = active.filter((p) => p.hand.length > 0);
+  const survival = modeOf(state) === "sobrevivencia";
+  if (survival) markEliminated(state);
   const willEnd =
     state.deck.length === 0 && (withCards.length <= 1 || endgameSweepNeeded(state));
 
   if (tied) {
     const potTotal = potOf(state).length;
+    const potPointsTotal = pointsForPlays(state, potOf(state));
     pushEvent(
       state,
       "tie",
       opener.id,
       willEnd
-        ? `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} em jogo).`
+        ? `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} cartas, ${potPointsTotal} pontos em jogo).`
         : leader.id === opener.id
-        ? `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} em jogo). ${opener.name}, que jogou a maior primeiro, abre a próxima e pode trocar o naipe — quem fizer fica com tudo.`
-        : `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} em jogo). ${opener.name} jogou a maior primeiro, mas está sem cartas — ${leader.name} abre a próxima e pode trocar o naipe.`,
+        ? `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} cartas, ${potPointsTotal} pontos em jogo). ${opener.name}, que jogou a maior primeiro, abre a próxima e pode trocar o naipe — quem fizer fica com tudo.`
+        : `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} cartas, ${potPointsTotal} pontos em jogo). ${opener.name} jogou a maior primeiro, mas está sem cartas — ${leader.name} abre a próxima e pode trocar o naipe.`,
     );
   } else if (potBefore > 0) {
     pushEvent(
@@ -791,6 +1108,22 @@ function resolveTrick(state: GameState): void {
     pushEvent(state, "trick", opener.id, `${opener.name} levou a vaza ${resolvedNumber} (+${trickCount} pontos).`);
   }
 
+  if (survival && state.deck.length === 0 && withCards.length <= 1) {
+    closeSurvival(
+      state,
+      withCards.length === 1
+        ? `Só ${withCards[0]?.name} ficou com cartas na mão.`
+        : "Todos ficaram sem cartas ao mesmo tempo.",
+      {
+        winnerId: tied ? null : opener.id,
+        finalTrickPoints: tied ? 0 : trickCount,
+        potPoints: tied ? undefined : potBefore,
+        tiedFinalTrick: tied,
+        collectedFinalTrick: false,
+      },
+    );
+    return;
+  }
   if (state.deck.length === 0 && withCards.length === 0) {
     // Sem cartas pra disputar o pote, ele fica com quem jogou primeiro
     // a maior carta empatada (sweep cuida disso); sem pote, só encerra.
@@ -836,7 +1169,16 @@ export function playCard(state: GameState, player: PlayerT, cardId: string): { o
   }
   // Zerou a mão: o primeiro a zerar dispara o fim — quem ainda deve
   // carta nesta vaza joga, ela é resolvida e a partida encerra.
-  if (player.hand.length === 0 && !state.zeroedById) {
+  if (player.hand.length === 0 && modeOf(state) === "sobrevivencia") {
+    if (state.deck.length === 0) {
+      pushEvent(
+        state,
+        "system",
+        player.id,
+        `${player.name} ficou sem cartas com o baralho acabado — está fora da sobrevivência quando a vaza resolver.`,
+      );
+    }
+  } else if (player.hand.length === 0 && !state.zeroedById) {
     state.zeroedById = player.id;
     pushEvent(
       state,
@@ -991,5 +1333,20 @@ export function botStep(state: GameState): boolean {
     ...state.trick.filter((t) => t.card.suit === state.ledSuit).map((t) => t.card.rank),
   );
   const winning = suitPlays.find((c) => c.rank > bestSoFar);
+  // Duplas: se o parceiro já está ganhando a vaza sozinho, não passa por
+  // cima — joga a menor carta do naipe e guarda as fortes.
+  if (modeOf(state) === "duplas" && bot.team !== null && bot.team !== undefined) {
+    const contenders = topContenders(state);
+    const partnerWinning =
+      contenders.length === 1 &&
+      playerById(state, contenders[0]?.playerId ?? null)?.team === bot.team &&
+      contenders[0]?.playerId !== bot.id;
+    if (partnerWinning && suitPlays.length > 0) return play(suitPlays[0]);
+  }
+  // Coringa maluco: pote grande vale gastar o coringa pra levar tudo.
+  if (!winning && modeOf(state) === "coringa-maluco" && potOf(state).length >= 6) {
+    const joker = playable.find((c) => c.suit === null);
+    if (joker) return play(joker);
+  }
   return play(winning ?? suitPlays[0] ?? playable[0]);
 }

@@ -20,6 +20,84 @@ const FIELDS = { createRoom: { name: {} } };
 type Room = ApiResponse<typeof api, "getRoom">["room"];
 type Player = Room["players"][number];
 type ThemeId = Room["theme"];
+type GameMode = Room["mode"];
+
+const MODE_META: { id: GameMode; name: string; short: string; desc: string }[] = [
+  { id: "classico", name: "Clássico", short: "Clássico", desc: "Regras originais: 2 a 6 jogadores, mão de 3, coringa opcional e mais forte." },
+  { id: "duplas", name: "Duplas 2×2", short: "Duplas", desc: "4 jogadores, parceiros frente a frente. A coroa é da dupla com mais pontos somados." },
+  { id: "sem-coringa", name: "Sem coringa", short: "Sem coringa", desc: "Baralhos sem coringas: só o naipe manda, sem carta de fuga." },
+  { id: "coringa-maluco", name: "Coringa maluco", short: "C. maluco", desc: "Cada coringa levado numa vaza, pote ou recolhida vale 2 pontos em vez de 1." },
+  { id: "curta", name: "Partida curta", short: "Curta", desc: "1 baralho só e mão inicial de 5 cartas: partida rápida do começo ao fim." },
+  { id: "sobrevivencia", name: "Sobrevivência", short: "Sobrevivência", desc: "Zerar a mão elimina (não encerra). Vence quem ficar por último com cartas." },
+  { id: "campeonato", name: "Campeonato da sala", short: "Campeonato", desc: "5 partidas seguidas na mesma sala, com os pontos acumulando numa tabela." },
+];
+function modeMeta(mode: GameMode) {
+  return MODE_META.find((m) => m.id === mode) ?? MODE_META[0]!;
+}
+
+/** Link público do jogo: o convite sempre aponta pra ele, com o código. */
+const PUBLIC_GAME_URL = "https://reidomonte.vercel.app/";
+function inviteUrl(code: string): string {
+  return `${PUBLIC_GAME_URL}?sala=${encodeURIComponent(code)}`;
+}
+/** Código vindo do link de convite (?sala=ABCDE), se houver. */
+function inviteCodeFromUrl(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("sala") ?? params.get("code") ?? params.get("room") ?? "";
+    const code = raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
+    return code.length >= 4 ? code : "";
+  } catch {
+    return "";
+  }
+}
+/** Depois de entrar, tira o ?sala= da barra pra recarregar voltar pra cadeira. */
+function clearInviteFromUrl(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("sala") && !url.searchParams.has("code") && !url.searchParams.has("room")) return;
+    url.searchParams.delete("sala");
+    url.searchParams.delete("code");
+    url.searchParams.delete("room");
+    window.history.replaceState(null, "", url.toString());
+  } catch {
+    /* sem histórico acessível o jogo segue igual */
+  }
+}
+
+/**
+ * Compartilha a sala: folha de compartilhamento do aparelho (WhatsApp e
+ * cia.) com link + código; sem ela, copia o convite pra área de
+ * transferência; sem clipboard, mostra código e link no aviso.
+ */
+async function shareRoom(code: string, showToast: (m: string) => void): Promise<void> {
+  const url = inviteUrl(code);
+  const text = `Vem jogar Rei do Monte comigo! Sala ${code} — abre o link que o código já vem preenchido:`;
+  try {
+    if (typeof navigator !== "undefined" && "share" in navigator) {
+      await navigator.share({ title: "Rei do Monte", text, url });
+      return;
+    }
+    throw new Error("sem folha de compartilhamento");
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") return; // usuário cancelou
+    try {
+      await navigator.clipboard.writeText(`${text} ${url}`);
+      showToast(`Convite da sala ${code} copiado! Cola no WhatsApp pros amigos.`);
+    } catch {
+      showToast(`Sala ${code}: manda o link ${url} pros amigos.`);
+    }
+  }
+}
+
+/** Erro passageiro de conexão (vale reconectar) x erro definitivo da sala. */
+function isTransientError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : "";
+  if (/não encontrada|sessão nesta sala expirou|já está na mesa|sala está cheia|mesa já tem/i.test(msg)) {
+    return false;
+  }
+  return true;
+}
 
 const THEME_META: { id: ThemeId; name: string; short: string; desc: string }[] = [
   { id: "monte", name: "Tubarão Pop", short: "Pop", desc: "Azul vivo, rosa chiclete e raio amarelo" },
@@ -37,12 +115,16 @@ function cleanEventText(text: string): string {
 interface Session {
   code: string;
   token: string;
+  /** Nome usado na sala, pra reconectar na mesma cadeira se o token cair. */
+  name?: string;
 }
 
 function loadSession(): Session | null {
   try {
     const raw = storageGet("rei-sessao");
-    return raw ? (JSON.parse(raw) as Session) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Session;
+    return parsed && typeof parsed.code === "string" && typeof parsed.token === "string" ? parsed : null;
   } catch {
     return null;
   }
@@ -87,7 +169,18 @@ function reducedMotion(): boolean {
 
 export function App() {
   const queryClient = useQueryClient();
-  const [session, setSession] = useState<Session | null>(() => loadSession());
+  // Link de convite (?sala=ABCDE): abre na aba Entrar com o código pronto.
+  // Se já há uma cadeira guardada em OUTRA sala, o convite manda: a tela
+  // inicial aparece com o código do link (a cadeira antiga só é trocada
+  // quando entrar/criar de fato).
+  const [inviteCode, setInviteCode] = useState<string>(() => inviteCodeFromUrl());
+  const [session, setSession] = useState<Session | null>(() => {
+    const stored = loadSession();
+    const invite = inviteCodeFromUrl();
+    if (invite && stored && stored.code !== invite) return null;
+    return stored;
+  });
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [name, setName] = useState(() => storageGet("rei-nome") ?? "");
   const [homeTheme, setHomeTheme] = useState<ThemeId>("monte");
   const [themePref, setThemePref] = useState<string>(() => storageGet("rei-tema") ?? "sala");
@@ -109,21 +202,49 @@ export function App() {
     queryFn: () => api.getRoom({ code: session?.code ?? "", token: session?.token ?? "" }),
     enabled: !!session,
     refetchInterval: 800,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     retry: false,
   });
   const room = roomQuery.data?.room;
 
+  // Reconexão: internet voltou, aba voltou ao foco ou aparelho acordou —
+  // busca a mesa na hora, sem esperar o próximo polling. A cadeira e a
+  // mão ficam guardadas no servidor e a sessão neste aparelho.
+  useEffect(() => {
+    const wake = () => {
+      setOnline(typeof navigator === "undefined" ? true : navigator.onLine);
+      if (session) void queryClient.invalidateQueries({ queryKey: ["room", session.code] });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") wake();
+    };
+    window.addEventListener("online", wake);
+    window.addEventListener("offline", wake);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("online", wake);
+      window.removeEventListener("offline", wake);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [queryClient, session]);
+
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["room", session?.code] });
 
   const enterRoom = (code: string, token: string) => {
-    const s = { code, token };
+    const s: Session = { code, token, name: name.trim() };
     storageSet("rei-sessao", JSON.stringify(s));
     storageSet("rei-nome", name.trim());
+    setInviteCode("");
+    clearInviteFromUrl();
     setSession(s);
   };
-  const exitToHome = () => {
+  const exitToHome = (invite = "") => {
     storageRemove("rei-sessao");
     setSession(null);
+    setInviteCode(invite);
     queryClient.removeQueries({ queryKey: ["room"] });
   };
 
@@ -142,7 +263,7 @@ export function App() {
   const mutationError = (e: unknown) => showToast(friendlyError(e));
 
   const createRoom = useMutation({
-    mutationFn: (args: { maxPlayers: number; decks: number; quickBots: number; turnSeconds: TurnSeconds }) =>
+    mutationFn: (args: { maxPlayers: number; decks: number; quickBots: number; turnSeconds: TurnSeconds; mode: GameMode }) =>
       api.createRoom({ name: name.trim(), theme: homeTheme, ...args }),
     onSuccess: (r) => {
       sfx.shuffle();
@@ -151,7 +272,12 @@ export function App() {
     onError: mutationError,
   });
   const joinRoom = useMutation({
-    mutationFn: (code: string) => api.joinRoom({ code: code.trim().toUpperCase(), name: name.trim() }),
+    mutationFn: (args: string | { code: string; name: string }) =>
+      api.joinRoom(
+        typeof args === "string"
+          ? { code: args.trim().toUpperCase(), name: name.trim() }
+          : { code: args.code.trim().toUpperCase(), name: args.name.trim() },
+      ),
     onSuccess: (r) => {
       showToast(r.spectating ? "Você entrou assistindo — joga na próxima partida!" : r.rejoined ? "Bem-vindo de volta à mesa!" : "Você entrou na sala!");
       enterRoom(r.code, r.token);
@@ -161,8 +287,14 @@ export function App() {
 
   const roomArgs = { code: session?.code ?? "", token: session?.token ?? "" };
   const configure = useMutation({
-    mutationFn: (args: { maxPlayers?: number; decks?: number; theme?: ThemeId; turnSeconds?: TurnSeconds }) =>
-      api.configureRoom({ ...roomArgs, ...args }),
+    mutationFn: (args: {
+      maxPlayers?: number;
+      decks?: number;
+      theme?: ThemeId;
+      turnSeconds?: TurnSeconds;
+      mode?: GameMode;
+      resetChampionship?: boolean;
+    }) => api.configureRoom({ ...roomArgs, ...args }),
     onSuccess: okOrToast,
     onError: mutationError,
   });
@@ -181,9 +313,25 @@ export function App() {
   });
   const leaveRoom = useMutation({
     mutationFn: () => api.leaveRoom(roomArgs),
-    onSuccess: exitToHome,
+    onSuccess: () => exitToHome(),
     onError: () => exitToHome(),
   });
+
+  // Token caiu (outra aba, sessão antiga): a identidade do aparelho/conta
+  // recupera a mesma cadeira com a mesma mão, uma vez por token.
+  const rejoinAttemptedFor = useRef<string>("");
+  const joinMutate = joinRoom.mutate;
+  useEffect(() => {
+    if (!session || room || !roomQuery.isError) return;
+    const msg = roomQuery.error instanceof Error ? roomQuery.error.message : "";
+    if (!/sessão nesta sala expirou/i.test(msg)) return;
+    if (rejoinAttemptedFor.current === session.token) return;
+    rejoinAttemptedFor.current = session.token;
+    const seatName = (session.name ?? name).trim() || (storageGet("rei-nome") ?? "").trim();
+    if (seatName && seatName !== name) setName(seatName);
+    if (seatName) joinMutate({ code: session.code, name: seatName });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, room, roomQuery.isError, roomQuery.error]);
   const moveInFlight = useRef(false);
   const playCard = useMutation({
     mutationFn: (cardId: string) => {
@@ -336,8 +484,136 @@ export function App() {
     if (next) sfx.click();
   };
 
+  // Navegação por teclado/controle nos menus principais (início, lobby,
+  // fim de partida e modais): setas/D-pad/analógico movem um foco bem
+  // visível, A/Enter confirma, B/Esc volta (fecha modal ou volta ao topo).
+  const menuNavActive = !session || room?.status === "lobby" || room?.status === "finished" || showRules || showThemes || showScore;
+  const modalOpen = showRules || showThemes || showScore;
+  useEffect(() => {
+    if (!menuNavActive) return;
+    const focusables = (): HTMLElement[] =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          "button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex='-1'])",
+        ),
+      ).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden";
+      });
+    const setNavFocus = (el: HTMLElement | undefined) => {
+      if (!el) return;
+      document.querySelectorAll(".nav-focused").forEach((n) => n.classList.remove("nav-focused"));
+      el.classList.add("nav-focused");
+      el.focus({ preventScroll: true });
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    };
+    const move = (dx: number, dy: number) => {
+      const els = focusables();
+      if (els.length === 0) return;
+      const current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (!current || !els.includes(current)) {
+        setNavFocus(els.find((el) => el.dataset.navPrimary === "true") ?? els[0]);
+        return;
+      }
+      const cr = current.getBoundingClientRect();
+      const cx = cr.left + cr.width / 2;
+      const cy = cr.top + cr.height / 2;
+      let best: HTMLElement | undefined;
+      let bestScore = Infinity;
+      for (const el of els) {
+        if (el === current) continue;
+        const r = el.getBoundingClientRect();
+        const ex = r.left + r.width / 2;
+        const ey = r.top + r.height / 2;
+        const vx = ex - cx;
+        const vy = ey - cy;
+        const along = dx !== 0 ? vx * dx : vy * dy;
+        if (along <= 4) continue;
+        const across = dx !== 0 ? Math.abs(vy) : Math.abs(vx);
+        const score = along + across * 2.2;
+        if (score < bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      }
+      if (best) setNavFocus(best);
+    };
+    const back = () => {
+      if (showRules) setShowRules(false);
+      else if (showThemes) setShowThemes(false);
+      else if (showScore) setShowScore(false);
+      else {
+        const els = focusables();
+        setNavFocus(els.find((el) => el.dataset.navPrimary === "true") ?? els[0]);
+        window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+      }
+    };
+    const confirm = () => {
+      const current = document.activeElement;
+      if (current instanceof HTMLElement && current.tagName !== "INPUT") current.click();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      if (e.key === "Escape") {
+        back();
+        return;
+      }
+      const dirs: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const dir = dirs[e.key];
+      if (!dir) return;
+      if (typing && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return; // cursor do texto
+      e.preventDefault();
+      move(dir[0], dir[1]);
+    };
+    window.addEventListener("keydown", onKey);
+    // Gamepad: D-pad/analógico move (com repetição), A confirma, B volta.
+    let raf = 0;
+    let lastMoveAt = 0;
+    let prevButtons: boolean[] = [];
+    const poll = () => {
+      raf = window.requestAnimationFrame(poll);
+      const pads = typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = Array.from(pads).find((g) => g && g.connected);
+      if (!pad) return;
+      const pressed = pad.buttons.map((b) => b.pressed);
+      const edge = (i: number) => !!pressed[i] && !prevButtons[i];
+      const now = performance.now();
+      const axisX = pad.axes[0] ?? 0;
+      const axisY = pad.axes[1] ?? 0;
+      let dx = 0;
+      let dy = 0;
+      if (pressed[14] || axisX < -0.6) dx = -1;
+      else if (pressed[15] || axisX > 0.6) dx = 1;
+      else if (pressed[12] || axisY < -0.6) dy = -1;
+      else if (pressed[13] || axisY > 0.6) dy = 1;
+      if ((dx !== 0 || dy !== 0) && now - lastMoveAt > 210) {
+        lastMoveAt = now;
+        move(dx, dy);
+      }
+      if (edge(0)) confirm(); // A
+      if (edge(1)) back(); // B
+      prevButtons = pressed;
+    };
+    raf = window.requestAnimationFrame(poll);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.cancelAnimationFrame(raf);
+      document.querySelectorAll(".nav-focused").forEach((n) => n.classList.remove("nav-focused"));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuNavActive, modalOpen, showRules, showThemes, showScore]);
+
   // Na mesa o jogo é preso à tela: nada de rolagem vazia embaixo.
   const inGame = !!session && !!room && room.status !== "lobby";
+  // Só erro real de busca conta como reconexão (navigator.onLine mente em
+  // alguns webviews); o polling de 800ms tenta de novo sozinho.
+  const reconnecting = !!session && roomQuery.isError && isTransientError(roomQuery.error);
   return (
     <div
       data-theme={effectiveTheme}
@@ -345,17 +621,19 @@ export function App() {
       style={inGame ? { height: "100dvh", overscrollBehavior: "none" } : undefined}
     >
       <div aria-hidden style={{ height: "env(safe-area-inset-top)", background: "var(--page)" }} />
+      <LivingBackground />
       {!session && (
         <Home
           name={name}
           setName={setName}
           theme={homeTheme}
+          inviteCode={inviteCode}
           onPickTheme={pickTheme}
-          onQuick={(bots, decks, turnSeconds) =>
-            createRoom.mutate({ maxPlayers: bots + 1, decks, quickBots: bots, turnSeconds })
+          onQuick={(bots, decks, turnSeconds, mode) =>
+            createRoom.mutate({ maxPlayers: bots + 1, decks, quickBots: bots, turnSeconds, mode })
           }
-          onCreate={(maxPlayers, decks, turnSeconds) =>
-            createRoom.mutate({ maxPlayers, decks, quickBots: 0, turnSeconds })
+          onCreate={(maxPlayers, decks, turnSeconds, mode) =>
+            createRoom.mutate({ maxPlayers, decks, quickBots: 0, turnSeconds, mode })
           }
           onJoin={(code) => joinRoom.mutate(code)}
           busy={createRoom.isPending || joinRoom.isPending}
@@ -365,28 +643,60 @@ export function App() {
         />
       )}
 
-      {session && roomQuery.isPending && (
-        <main className="flex min-h-[70vh] flex-col items-center justify-center gap-3 px-6 text-center">
-          <div>
-            <Lightning size={40} />
+      {session && !room && (roomQuery.isPending || reconnecting) && (
+        <main className="relative z-[1] flex min-h-[70vh] flex-col items-center justify-center gap-3 px-6 text-center">
+          <div className="anim-crown-live">
+            <Lightning size={44} />
           </div>
-          <p className="font-display text-lg">Entrando na sala {session.code}…</p>
+          <p className="font-display text-xl">
+            {roomQuery.isPending && online ? `Entrando na sala ${session.code}…` : `Reconectando à sala ${session.code}…`}
+          </p>
+          <p className="max-w-sm text-sm font-semibold" style={{ color: "var(--page-dim)" }}>
+            Sua cadeira e sua mão estão guardadas. Assim que a conexão voltar, você cai de volta no mesmo lugar.
+          </p>
+          <button
+            type="button"
+            onClick={() => exitToHome()}
+            className="mt-2 px-4 py-2 text-sm font-black underline"
+          >
+            Sair e voltar ao início
+          </button>
         </main>
       )}
 
-      {session && roomQuery.isError && !room && (
-        <main className="mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
+      {session && roomQuery.isError && !room && !reconnecting && (
+        <main className="relative z-[1] mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
           <CrownMark size={72} />
           <p className="font-semibold">{roomQuery.error instanceof Error ? roomQuery.error.message : "Não deu pra entrar na sala."}</p>
-          <button
-            type="button"
-            onClick={exitToHome}
-            className="comic-btn font-display rounded-2xl px-6 py-3 text-lg"
-            style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
-          >
-            Voltar ao início
-          </button>
+          <div className="flex flex-wrap justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => exitToHome(session.code)}
+              className="comic-btn font-display rounded-2xl px-6 py-3 text-lg"
+              style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+            >
+              Entrar de novo na sala {session.code}
+            </button>
+            <button
+              type="button"
+              onClick={() => exitToHome()}
+              className="comic-btn font-display rounded-2xl px-6 py-3 text-lg"
+              style={{ background: "#ffffff", color: "#141414" }}
+            >
+              Voltar ao início
+            </button>
+          </div>
         </main>
+      )}
+
+      {session && room && reconnecting && (
+        <div
+          role="status"
+          className="comic-chip font-display pointer-events-none fixed bottom-[max(0.6rem,env(safe-area-inset-bottom))] left-1/2 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-1.5 text-sm"
+          style={{ background: "var(--accent)", color: "#141414" }}
+        >
+          Reconectando… sua cadeira está guardada
+        </div>
       )}
 
       {session && room && room.status === "lobby" && (
@@ -400,6 +710,7 @@ export function App() {
           onThemes={() => setShowThemes(true)}
           onRules={() => setShowRules(true)}
           showToast={showToast}
+          onShare={() => void shareRoom(room.code, showToast)}
         />
       )}
 
@@ -431,6 +742,7 @@ export function App() {
           onLobby={() => backToLobby.mutate()}
           soundOn={soundOn}
           onToggleSound={toggleSound}
+          showToast={showToast}
         />
       )}
 
@@ -468,7 +780,7 @@ export function App() {
 
 /* ---------------- Ícones ---------------- */
 
-type IconName = "trophy" | "layers" | "volume" | "volume-x" | "help" | "x" | "check";
+type IconName = "trophy" | "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share";
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const common = {
@@ -525,6 +837,15 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
           <path d="M5 5l14 14M19 5L5 19" />
         </svg>
       );
+    case "share":
+      return (
+        <svg {...common}>
+          <circle cx="6" cy="12" r="2.6" />
+          <circle cx="17.5" cy="5.5" r="2.6" />
+          <circle cx="17.5" cy="18.5" r="2.6" />
+          <path d="m8.3 10.8 6.9-4M8.3 13.2l6.9 4" />
+        </svg>
+      );
     case "check":
       return (
         <svg {...common}>
@@ -548,209 +869,416 @@ function IconBtn(props: { label: string; onClick: () => void; children: React.Re
   );
 }
 
-/* ---------------- Home: menu simples e direto ---------------- */
+/* ---------------- Fundo vivo: nuvens e raios devagar ---------------- */
 
-type HomeMode = "quick" | "create" | "join";
+function LivingBackground() {
+  return (
+    <div aria-hidden className="living-bg">
+      <div className="living-rays" />
+      <div className="living-cloud cloud-a" />
+      <div className="living-cloud cloud-b" />
+      <div className="living-cloud cloud-c" />
+      <div className="living-cloud cloud-d" />
+    </div>
+  );
+}
+
+/* ---------------- Modos de jogo: cards com desenho ---------------- */
+
+function ModeArt({ mode }: { mode: GameMode }) {
+  const card = (suit: "spades" | "hearts" | "diamonds" | "clubs" | null, rank: number, w = 34) => (
+    <SizedCard width={w}>
+      <CardFace card={{ id: `mode-${mode}-${rank}`, suit, rank }} />
+    </SizedCard>
+  );
+  switch (mode) {
+    case "duplas":
+      return (
+        <div aria-hidden className="flex items-end justify-center">
+          <div style={{ transform: "rotate(-9deg)", marginRight: -8 }}>{card("hearts", 14)}</div>
+          <div style={{ transform: "rotate(9deg)" }}>{card("spades", 14)}</div>
+        </div>
+      );
+    case "sem-coringa":
+      return (
+        <div aria-hidden className="relative flex justify-center">
+          {card("clubs", 13)}
+          <span
+            className="absolute left-1/2 top-1/2 block h-[3px] w-[52px] -translate-x-1/2 -translate-y-1/2 -rotate-[32deg] rounded-full"
+            style={{ background: "var(--danger)", border: "1px solid var(--ink-line)" }}
+          />
+        </div>
+      );
+    case "coringa-maluco":
+      return (
+        <div aria-hidden className="relative flex justify-center">
+          {card(null, 15, 38)}
+          <span
+            className="font-display absolute -right-1 -top-2 rounded-full px-1.5 py-0.5 text-[11px] leading-none"
+            style={{ background: "var(--accent)", color: "#141414", border: "2px solid var(--ink-line)" }}
+          >
+            ×2
+          </span>
+        </div>
+      );
+    case "curta":
+      return (
+        <div aria-hidden className="flex items-end justify-center">
+          <div style={{ marginRight: -10 }}>
+            <SizedCard width={34}>
+              <CardBack />
+            </SizedCard>
+          </div>
+          {card("diamonds", 12)}
+        </div>
+      );
+    case "sobrevivencia":
+      return (
+        <div aria-hidden className="flex items-end justify-center">
+          <div style={{ transform: "rotate(-12deg) translateY(4px)", opacity: 0.55, marginRight: -10 }}>
+            <SizedCard width={30}>
+              <CardBack />
+            </SizedCard>
+          </div>
+          {card("hearts", 14, 38)}
+        </div>
+      );
+    case "campeonato":
+      return (
+        <div aria-hidden className="flex flex-col items-center justify-center" style={{ color: "var(--accent)", height: 48 }}>
+          <Icon name="trophy" size={40} />
+        </div>
+      );
+    default:
+      return (
+        <div aria-hidden className="flex items-end justify-center">
+          <div style={{ transform: "rotate(-8deg)", marginRight: -8 }}>
+            <SizedCard width={32}>
+              <CardBack />
+            </SizedCard>
+          </div>
+          {card("spades", 14, 36)}
+        </div>
+      );
+  }
+}
+
+function ModeCards(props: { value: GameMode; onChange: (m: GameMode) => void; label?: string }) {
+  return (
+    <div>
+      <div
+        className="no-scrollbar -mx-1 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-1 pb-2 pt-1"
+        role="radiogroup"
+        aria-label={props.label ?? "Modo de jogo"}
+      >
+        {MODE_META.map((m) => {
+          const selected = props.value === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={`Modo ${m.name}: ${m.desc}`}
+              onClick={() => props.onChange(m.id)}
+              className="comic-panel relative w-[132px] shrink-0 snap-start px-2.5 pb-2.5 pt-3 text-left transition-transform active:scale-[0.98] sm:w-[148px]"
+              style={
+                selected
+                  ? { background: "#ffffff", boxShadow: "inset 0 0 0 3px var(--ink-line), 3px 3px 0 rgba(10,10,10,0.85)" }
+                  : undefined
+              }
+            >
+              <ModeArt mode={m.id} />
+              <span className="font-display mt-2 block text-[15px] leading-tight">{m.name}</span>
+              <span className="mt-0.5 block text-[11px] font-semibold leading-snug" style={{ color: "var(--muted)" }}>
+                {m.desc}
+              </span>
+              {selected && (
+                <span
+                  aria-hidden
+                  className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full"
+                  style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "#141414" }}
+                >
+                  <Icon name="check" size={14} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs font-bold" style={{ color: "var(--page-dim)" }} role="status">
+        Modo: {modeMeta(props.value).name} — {modeMeta(props.value).desc}
+      </p>
+    </div>
+  );
+}
+
+/* ---------------- Home repaginada ----------------
+   Herói com 3 cartas em leque, botão JOGAR gigante, três caminhos
+   sempre visíveis (sem aba escondida), modos em cards rolando de lado
+   e layout que estica do celular em pé até a TV. */
 
 function Home(props: {
   name: string;
   setName: (n: string) => void;
   theme: ThemeId;
+  inviteCode: string;
   onPickTheme: (t: ThemeId) => void;
-  onQuick: (bots: number, decks: number, turnSeconds: TurnSeconds) => void;
-  onCreate: (maxPlayers: number, decks: number, turnSeconds: TurnSeconds) => void;
+  onQuick: (bots: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode) => void;
+  onCreate: (maxPlayers: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode) => void;
   onJoin: (code: string) => void;
   busy: boolean;
   onRules: () => void;
   soundOn: boolean;
   onToggleSound: () => void;
 }) {
-  const [mode, setMode] = useState<HomeMode>("quick");
+  const [mode, setMode] = useState<GameMode>("classico");
   const [bots, setBots] = useState(3);
   const [quickDecks, setQuickDecks] = useState(2);
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [decks, setDecks] = useState(2);
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(props.inviteCode);
   const [nameError, setNameError] = useState("");
   const [turnSeconds, setTurnSeconds] = useState<TurnSeconds>(15);
+  const joinRef = useRef<HTMLDivElement>(null);
+
+  // Convite pelo link: código já preenchido e caminho de entrada em foco.
+  useEffect(() => {
+    if (props.inviteCode) {
+      setCode(props.inviteCode);
+      joinRef.current?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+    }
+  }, [props.inviteCode]);
 
   const withName = (fn: () => void) => {
     if (!props.name.trim()) {
       setNameError("Escolha um nome para jogar.");
+      document.querySelector<HTMLInputElement>("[data-name-input]")?.focus();
       return;
     }
     setNameError("");
     fn();
   };
 
-  const modes: { id: HomeMode; label: string }[] = [
-    { id: "quick", label: "Jogar agora" },
-    { id: "create", label: "Criar sala" },
-    { id: "join", label: "Entrar" },
-  ];
+  const effectiveBots = mode === "duplas" ? 3 : bots;
+  const effectiveQuickDecks = mode === "curta" ? 1 : quickDecks;
+  const effectiveMaxPlayers = mode === "duplas" ? 4 : maxPlayers;
+  const effectiveDecks = mode === "curta" ? 1 : decks;
 
   return (
-    <main className="mx-auto w-full max-w-xl px-4 pb-safe pt-3">
-      {/* topo */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display title-pop text-[30px] leading-none sm:text-5xl">
-            Rei do Monte
+    <main className="relative z-[1] mx-auto flex min-h-[100dvh] w-full max-w-[1440px] flex-col px-4 pb-safe pt-4 sm:px-6 lg:px-10 xl:px-14">
+      {/* topo: ajuda e som */}
+      <div className="flex items-center justify-end gap-2">
+        <span className="mr-auto hidden text-xs font-black uppercase tracking-wide sm:block" style={{ color: "var(--page-dim)" }}>
+          Setas ou controle movem o foco · A confirma · B volta
+        </span>
+        <IconBtn label="Como jogar" onClick={props.onRules}>
+          <Icon name="help" />
+        </IconBtn>
+        <IconBtn label={props.soundOn ? "Desligar sons" : "Ligar sons"} onClick={props.onToggleSound}>
+          <Icon name={props.soundOn ? "volume" : "volume-x"} />
+        </IconBtn>
+      </div>
+
+      {/* herói: nome de quadrinhos + 3 cartas grandes em leque */}
+      <section className="grid items-center gap-2 lg:grid-cols-[1.15fr_1fr] lg:gap-6" aria-label="Rei do Monte">
+        <div className="text-center lg:text-left">
+          <h1 className="font-display title-pop text-[44px] leading-[0.95] sm:text-6xl lg:text-7xl xl:text-8xl">
+            Rei do
+            <br />
+            Monte
           </h1>
-          <p className="mt-1.5 max-w-[300px] text-[13px] font-semibold leading-snug" style={{ color: "var(--page-dim)" }}>
-            Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. Quem zerar a mão encerra a partida. De 2 a 6 jogadores.
+          <p
+            className="mx-auto mt-2 max-w-[460px] text-sm font-semibold leading-snug sm:text-base lg:mx-0 lg:text-lg"
+            style={{ color: "var(--page-dim)" }}
+          >
+            Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. Quem zerar a mão encerra a
+            partida. De 2 a 6 jogadores, com amigos pelo código ou robôs na hora.
+          </p>
+          {/* nome */}
+          <div className="mx-auto mt-4 max-w-[460px] text-left lg:mx-0">
+            <span className="font-display block text-sm uppercase tracking-wide">Seu nome na mesa</span>
+            <input
+              {...FIELDS.createRoom.name}
+              data-name-input=""
+              aria-label="Seu nome na mesa"
+              value={props.name}
+              onChange={(e) => {
+                props.setName(e.target.value);
+                if (e.target.value.trim()) setNameError("");
+              }}
+              placeholder="Ex.: Richard"
+              className="comic-input mt-1 w-full px-4 py-2.5 text-lg font-semibold"
+            />
+            {nameError && (
+              <span role="alert" className="mt-1.5 block text-sm font-bold">
+                {nameError}
+              </span>
+            )}
+          </div>
+        </div>
+        <div aria-hidden className="hero-fan relative mx-auto flex items-end justify-center py-2 lg:py-6">
+          <div className="hero-card" style={{ transform: "rotate(-14deg) translateY(14px)", marginRight: -34, zIndex: 1 }}>
+            <SizedCard width={118}>
+              <CardBack />
+            </SizedCard>
+          </div>
+          <div className="hero-card" style={{ transform: "rotate(-2deg)", zIndex: 3 }}>
+            <SizedCard width={138}>
+              <CardFace card={{ id: "hero-ace", suit: "spades", rank: 14 }} />
+            </SizedCard>
+          </div>
+          <div className="hero-card" style={{ transform: "rotate(13deg) translateY(16px)", marginLeft: -34, zIndex: 2 }}>
+            <SizedCard width={118}>
+              <CardFace card={{ id: "hero-joker", suit: null, rank: 15 }} />
+            </SizedCard>
+          </div>
+          <div className="absolute -top-1 left-1/2 z-[4] -translate-x-1/2">
+            <CrownMark size={54} />
+          </div>
+        </div>
+      </section>
+
+      {/* modos em cards rolando de lado */}
+      <section className="mt-3" aria-label="Modo de jogo">
+        <h2 className="font-display text-lg uppercase tracking-wide lg:text-xl">Modo de jogo</h2>
+        <ModeCards value={mode} onChange={setMode} />
+      </section>
+
+      {/* três caminhos claros, sempre visíveis */}
+      <section className="mt-3 grid flex-1 content-start gap-3 lg:grid-cols-3 lg:gap-4" aria-label="Como quer jogar">
+        {/* 1) Jogar agora */}
+        <div className="comic-panel flex flex-col p-4 lg:p-5">
+          <h2 className="font-display text-lg uppercase tracking-wide">Jogar agora</h2>
+          <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
+            Partida rápida contra robôs, no modo {modeMeta(mode).name}.
+          </p>
+          <button
+            type="button"
+            data-nav-primary="true"
+            disabled={props.busy}
+            onClick={() => withName(() => props.onQuick(effectiveBots, effectiveQuickDecks, turnSeconds, mode))}
+            className="comic-btn font-display mt-3 w-full rounded-3xl py-4 text-4xl uppercase tracking-wide disabled:opacity-50 lg:py-5 lg:text-5xl"
+            style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+          >
+            {props.busy ? "Abrindo…" : "Jogar"}
+          </button>
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <Stepper
+              label="Robôs"
+              value={effectiveBots}
+              min={1}
+              max={5}
+              disabled={mode === "duplas"}
+              onChange={setBots}
+            />
+            <Stepper
+              label="Baralhos"
+              value={effectiveQuickDecks}
+              min={mode === "curta" ? 1 : 2}
+              max={4}
+              disabled={mode === "curta"}
+              onChange={setQuickDecks}
+            />
+          </div>
+          <RitmoPicker value={turnSeconds} onChange={setTurnSeconds} />
+          {mode === "duplas" && (
+            <p className="mt-2 text-xs font-bold" style={{ color: "var(--muted)" }}>
+              Duplas: você + 3 robôs, parceiros frente a frente.
+            </p>
+          )}
+          {mode === "curta" && (
+            <p className="mt-2 text-xs font-bold" style={{ color: "var(--muted)" }}>
+              Partida curta: 1 baralho e mão inicial de 5 cartas.
+            </p>
+          )}
+        </div>
+
+        {/* 2) Criar sala */}
+        <div className="comic-panel flex flex-col p-4 lg:p-5">
+          <h2 className="font-display text-lg uppercase tracking-wide">Criar sala</h2>
+          <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
+            Você recebe um código e um link pra compartilhar com os amigos. Robôs podem completar a mesa.
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <Stepper
+              label="Jogadores"
+              value={effectiveMaxPlayers}
+              min={2}
+              max={6}
+              disabled={mode === "duplas"}
+              onChange={setMaxPlayers}
+            />
+            <Stepper
+              label="Baralhos"
+              value={effectiveDecks}
+              min={mode === "curta" ? 1 : 2}
+              max={4}
+              disabled={mode === "curta"}
+              onChange={setDecks}
+            />
+          </div>
+          <RitmoPicker value={turnSeconds} onChange={setTurnSeconds} />
+          <button
+            type="button"
+            disabled={props.busy}
+            onClick={() => withName(() => props.onCreate(effectiveMaxPlayers, effectiveDecks, turnSeconds, mode))}
+            className="comic-btn font-display mt-auto w-full rounded-2xl py-3.5 pt-3.5 text-xl uppercase tracking-wide disabled:opacity-50 lg:text-2xl"
+            style={{ background: "var(--accent2)", color: "#ffffff", marginTop: "auto" }}
+          >
+            {props.busy ? "Criando…" : "Criar sala"}
+          </button>
+        </div>
+
+        {/* 3) Entrar com código */}
+        <div ref={joinRef} className="comic-panel flex flex-col p-4 lg:p-5">
+          <h2 className="font-display text-lg uppercase tracking-wide">Entrar com código</h2>
+          {props.inviteCode ? (
+            <p role="status" className="mt-0.5 text-sm font-bold" style={{ color: "var(--muted)" }}>
+              Convite pra sala {props.inviteCode}: o código já veio preenchido — confira seu nome e toque em Entrar.
+            </p>
+          ) : (
+            <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
+              Digite o código que seu amigo mandou — ou abra o link de convite que ele já vem preenchido.
+            </p>
+          )}
+          <div className="mt-3 flex gap-2.5">
+            <input
+              aria-label="Código da sala"
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && code.length >= 4 && !props.busy) withName(() => props.onJoin(code));
+              }}
+              placeholder="ABC12"
+              className="comic-input font-display min-w-0 flex-1 px-4 py-3 text-center text-2xl tracking-[0.3em]"
+            />
+            <button
+              type="button"
+              disabled={props.busy || code.length < 4}
+              onClick={() => withName(() => props.onJoin(code))}
+              className="comic-btn font-display rounded-2xl px-6 py-3 text-lg uppercase disabled:opacity-50"
+              style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+            >
+              Entrar
+            </button>
+          </div>
+          <p className="mt-3 text-xs font-medium leading-relaxed" style={{ color: "var(--muted)" }}>
+            Caiu da partida? Reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão. A partida
+            já começou? Você entra assistindo e joga na próxima.
           </p>
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-2">
-          <div className="flex gap-2">
-            <IconBtn label="Como jogar" onClick={props.onRules}>
-              <Icon name="help" />
-            </IconBtn>
-            <IconBtn label={props.soundOn ? "Desligar sons" : "Ligar sons"} onClick={props.onToggleSound}>
-              <Icon name={props.soundOn ? "volume" : "volume-x"} />
-            </IconBtn>
-          </div>
-          <div aria-hidden className="mt-1 flex items-end pr-1">
-            <div style={{ marginRight: -10 }}>
-              <SizedCard width={32}>
-                <CardBack />
-              </SizedCard>
-            </div>
-            <div>
-              <SizedCard width={37}>
-                <CardFace card={{ id: "hero-a", suit: "spades", rank: 14 }} />
-              </SizedCard>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* nome */}
-      <div className="mt-2">
-        <span className="font-display block text-sm uppercase tracking-wide">Seu nome na mesa</span>
-        <input
-          {...FIELDS.createRoom.name}
-          aria-label="Seu nome na mesa"
-          value={props.name}
-          onChange={(e) => {
-            props.setName(e.target.value);
-            if (e.target.value.trim()) setNameError("");
-          }}
-          placeholder="Ex.: Richard"
-          className="comic-input mt-1 w-full px-4 py-2 text-lg font-semibold"
-        />
-        {nameError && (
-          <span role="alert" className="mt-1.5 block text-sm font-bold" style={{ color: "var(--page-ink)" }}>
-            {nameError}
-          </span>
-        )}
-      </div>
-
-      {/* modos */}
-      <div className="comic-panel mt-2 p-1.5" role="tablist" aria-label="Modo de jogo">
-        <div className="grid grid-cols-3 gap-1.5">
-          {modes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="tab"
-              aria-selected={mode === m.id}
-              onClick={() => setMode(m.id)}
-              className="font-display rounded-xl px-2 py-2 text-[15px] transition-colors"
-              style={
-                mode === m.id
-                  ? { background: "var(--ink-line)", color: "var(--accent)" }
-                  : { background: "transparent", color: "var(--panel-ink)" }
-              }
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <section key={mode} className="comic-panel anim-pop-in mt-2 p-3 sm:p-5" aria-label={modes.find((m) => m.id === mode)?.label}>
-        {mode === "quick" && (
-          <>
-            <p className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              Partida rápida contra robôs.
-            </p>
-            <div className="mt-2 grid grid-cols-2 gap-3">
-              <Stepper label="Robôs" value={bots} min={1} max={5} onChange={setBots} />
-              <Stepper label="Baralhos" value={quickDecks} min={2} max={4} onChange={setQuickDecks} />
-            </div>
-            <RitmoPicker value={turnSeconds} onChange={setTurnSeconds} />
-            <button
-              type="button"
-              disabled={props.busy}
-              onClick={() => withName(() => props.onQuick(bots, quickDecks, turnSeconds))}
-              className="comic-btn font-display mt-3 w-full rounded-2xl py-2.5 text-xl uppercase tracking-wide disabled:opacity-50"
-              style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
-            >
-              {props.busy ? "Abrindo…" : "Jogar agora"}
-            </button>
-          </>
-        )}
-        {mode === "create" && (
-          <>
-            <p className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              Você recebe um código curto pra mandar pros amigos. Robôs podem completar a mesa.
-            </p>
-            <div className="mt-2 grid grid-cols-2 gap-3">
-              <Stepper label="Jogadores" value={maxPlayers} min={2} max={6} onChange={setMaxPlayers} />
-              <Stepper label="Baralhos" value={decks} min={2} max={4} onChange={setDecks} />
-            </div>
-            <RitmoPicker value={turnSeconds} onChange={setTurnSeconds} />
-            <button
-              type="button"
-              disabled={props.busy}
-              onClick={() => withName(() => props.onCreate(maxPlayers, decks, turnSeconds))}
-              className="comic-btn font-display mt-3 w-full rounded-2xl py-2.5 text-xl uppercase tracking-wide disabled:opacity-50"
-              style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
-            >
-              {props.busy ? "Criando…" : "Criar sala"}
-            </button>
-          </>
-        )}
-        {mode === "join" && (
-          <>
-            <p className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              Digite o código que seu amigo mandou.
-            </p>
-            <div className="mt-3 flex gap-2.5">
-              <input
-                aria-label="Código da sala"
-                value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5))}
-                placeholder="ABC12"
-                className="comic-input font-display min-w-0 flex-1 px-4 py-3 text-center text-2xl tracking-[0.3em]"
-              />
-              <button
-                type="button"
-                disabled={props.busy || code.length < 4}
-                onClick={() => withName(() => props.onJoin(code))}
-                className="comic-btn font-display rounded-2xl px-6 py-3 text-lg uppercase disabled:opacity-50"
-                style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
-              >
-                Entrar
-              </button>
-            </div>
-            <p className="mt-3 text-xs font-medium leading-relaxed" style={{ color: "var(--muted)" }}>
-              Caiu da partida? Reabra o jogo no mesmo aparelho pra voltar ao seu lugar. A partida já começou? Você entra assistindo e joga na próxima.
-            </p>
-          </>
-        )}
       </section>
 
       {/* estilo */}
-      <section className="mt-2" aria-label="Estilo do jogo">
+      <section className="mt-4" aria-label="Estilo do jogo">
         <div className="flex items-baseline justify-between">
           <h2 className="font-display text-base uppercase tracking-wide">Estilo</h2>
           <span className="text-sm font-bold" style={{ color: "var(--page-dim)" }}>
             {THEME_META.find((t) => t.id === props.theme)?.name}
           </span>
         </div>
-        <div className="mt-1.5 grid grid-cols-5 gap-2">
+        <div className="mt-1.5 grid max-w-xl grid-cols-5 gap-2">
           {THEME_META.map((t) => (
             <button
               key={t.id}
@@ -781,7 +1309,7 @@ function Home(props: {
         </div>
       </section>
 
-      <footer className="mb-1 mt-2 text-center text-xs font-semibold" style={{ color: "var(--page-dim)" }}>
+      <footer className="mb-1 mt-4 text-center text-xs font-semibold" style={{ color: "var(--page-dim)" }}>
         Feito por{" "}
         <a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" className="font-black underline">
           r_leichter
@@ -823,7 +1351,14 @@ function RitmoPicker(props: { value: TurnSeconds; onChange: (v: TurnSeconds) => 
   );
 }
 
-function Stepper(props: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
+function Stepper(props: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  disabled?: boolean;
+  onChange: (v: number) => void;
+}) {
   return (
     <div className="rounded-2xl px-3 py-2" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
       <div className="text-xs font-black uppercase tracking-wide" style={{ color: "var(--muted)" }}>{props.label}</div>
@@ -831,7 +1366,7 @@ function Stepper(props: { label: string; value: number; min: number; max: number
         <button
           type="button"
           aria-label={`Diminuir ${props.label}`}
-          disabled={props.value <= props.min}
+          disabled={props.disabled || props.value <= props.min}
           onClick={() => props.onChange(props.value - 1)}
           className="flex h-9 w-9 items-center justify-center rounded-full text-xl font-black disabled:opacity-25"
           style={{ background: "var(--panel)", border: "2.5px solid var(--ink-line)" }}
@@ -842,7 +1377,7 @@ function Stepper(props: { label: string; value: number; min: number; max: number
         <button
           type="button"
           aria-label={`Aumentar ${props.label}`}
-          disabled={props.value >= props.max}
+          disabled={props.disabled || props.value >= props.max}
           onClick={() => props.onChange(props.value + 1)}
           className="flex h-9 w-9 items-center justify-center rounded-full text-xl font-black disabled:opacity-25"
           style={{ background: "var(--panel)", border: "2.5px solid var(--ink-line)" }}
@@ -940,7 +1475,13 @@ function ThemeModal(props: {
 
 function Lobby(props: {
   room: Room;
-  onConfigure: (args: { maxPlayers?: number; decks?: number; turnSeconds?: TurnSeconds }) => void;
+  onConfigure: (args: {
+    maxPlayers?: number;
+    decks?: number;
+    turnSeconds?: TurnSeconds;
+    mode?: GameMode;
+    resetChampionship?: boolean;
+  }) => void;
   onAddBot: () => void;
   onRemove: (id: string) => void;
   onStart: () => void;
@@ -948,9 +1489,12 @@ function Lobby(props: {
   onThemes: () => void;
   onRules: () => void;
   showToast: (m: string) => void;
+  onShare: () => void;
 }) {
   const { room } = props;
   const isHost = room.you.isHost;
+  const meta = modeMeta(room.mode);
+  const duplasReady = room.mode !== "duplas" || room.players.length === 4;
   const copyCode = async () => {
     try {
       await navigator.clipboard.writeText(room.code);
@@ -960,10 +1504,15 @@ function Lobby(props: {
     }
   };
   return (
-    <main className="mx-auto w-full max-w-xl px-4 pb-10 pt-6">
+    <main className="relative z-[1] mx-auto w-full max-w-xl px-4 pb-10 pt-6 lg:max-w-3xl">
       <div className="flex flex-col items-center text-center">
         <CrownMark size={64} />
-        <h1 className="font-display title-pop mt-2 -rotate-1 text-4xl">Sala de espera</h1>
+        <h1 className="font-display title-pop mt-2 -rotate-1 text-4xl lg:text-5xl">Sala de espera</h1>
+        <p className="mt-2 text-sm font-bold" role="status" style={{ color: "var(--page-dim)" }}>
+          Modo {meta.name} — {meta.desc}
+          {room.mode === "campeonato" &&
+            ` Partidas somadas: ${room.champMatchesDone} de ${room.championshipMatches}.`}
+        </p>
         <button
           type="button"
           onClick={copyCode}
@@ -973,17 +1522,30 @@ function Lobby(props: {
         >
           {room.code}
         </button>
-        <p className="mt-2 text-sm font-semibold" style={{ color: "var(--page-dim)" }}>
-          Toque no código pra copiar e mandar pros amigos.
+        <button
+          type="button"
+          data-nav-primary="true"
+          onClick={props.onShare}
+          aria-label={`Compartilhar sala ${room.code}: manda link e código pros amigos`}
+          className="comic-btn font-display mt-3 inline-flex items-center gap-2 rounded-2xl px-6 py-3 text-lg uppercase tracking-wide"
+          style={{ background: "var(--accent2)", color: "#ffffff" }}
+        >
+          <Icon name="share" size={20} />
+          Compartilhar sala
+        </button>
+        <p className="mt-2 max-w-md text-sm font-semibold" style={{ color: "var(--page-dim)" }}>
+          Manda o link + código pro WhatsApp: quem abrir já cai com o código preenchido. Toque no código pra copiar
+          só ele.
         </p>
       </div>
 
       <section className="comic-panel mt-6 p-4" aria-label="Jogadores na sala">
         <h2 className="font-display text-base uppercase tracking-wide">
           Na mesa ({room.players.length}/{room.maxPlayers})
+          {room.mode === "duplas" && " · parceiros frente a frente"}
         </h2>
         <ul className="mt-3 space-y-2">
-          {room.players.map((p) => (
+          {room.players.map((p, idx) => (
             <li
               key={p.id}
               className="flex items-center gap-3 rounded-2xl px-3 py-2.5"
@@ -993,6 +1555,23 @@ function Lobby(props: {
               <span className="min-w-0 flex-1 truncate font-bold">
                 {p.name}
                 {p.id === room.you.playerId ? " (você)" : ""}
+                {room.mode === "duplas" && (
+                  <span
+                    className="ml-2 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
+                    style={{
+                      background: idx % 2 === 0 ? "var(--accent)" : "var(--accent2)",
+                      color: idx % 2 === 0 ? "#141414" : "#ffffff",
+                      border: "2px solid var(--ink-line)",
+                    }}
+                  >
+                    Dupla {idx % 2 === 0 ? "A" : "B"}
+                  </span>
+                )}
+                {room.mode === "campeonato" && (p.champPoints > 0 || room.champMatchesDone > 0) && (
+                  <span className="ml-2 text-xs font-black" style={{ color: "var(--muted)" }}>
+                    {p.champPoints} pts no campeonato
+                  </span>
+                )}
               </span>
               {p.isHost && (
                 <span className="text-xs font-black uppercase tracking-wide" style={{ color: "var(--muted)" }}>
@@ -1017,7 +1596,7 @@ function Lobby(props: {
               )}
             </li>
           ))}
-          {Array.from({ length: room.maxPlayers - room.players.length }).map((_, i) => (
+          {Array.from({ length: Math.max(0, room.maxPlayers - room.players.length) }).map((_, i) => (
             <li
               key={i}
               className="rounded-2xl px-3 py-3 text-sm font-semibold"
@@ -1039,11 +1618,63 @@ function Lobby(props: {
         )}
       </section>
 
+      {room.mode === "campeonato" && room.champMatchesDone > 0 && (
+        <section className="comic-panel mt-4 p-4" aria-label="Tabela do campeonato">
+          <h2 className="font-display text-base uppercase tracking-wide">
+            Tabela do campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas
+          </h2>
+          <ol className="mt-2 space-y-1.5">
+            {[...room.players]
+              .sort((a, b) => b.champPoints - a.champPoints)
+              .map((p, i) => (
+                <li key={p.id} className="flex items-center gap-2 text-sm font-bold">
+                  <span className="font-display w-6 text-center">{i + 1}º</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {p.name}
+                    {p.id === room.you.playerId ? " (você)" : ""}
+                  </span>
+                  <span>
+                    {p.champPoints} pontos · {p.champWins} {p.champWins === 1 ? "vitória" : "vitórias"}
+                  </span>
+                </li>
+              ))}
+          </ol>
+          {isHost && (
+            <button
+              type="button"
+              onClick={() => props.onConfigure({ resetChampionship: true })}
+              className="mt-3 rounded-full px-4 py-2 text-xs font-black"
+              style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
+            >
+              Zerar tabela do campeonato
+            </button>
+          )}
+        </section>
+      )}
+
       {isHost ? (
         <section className="comic-panel mt-4 p-4" aria-label="Configuração da partida">
-          <div className="grid grid-cols-2 gap-3">
-            <Stepper label="Jogadores" value={room.maxPlayers} min={Math.max(2, room.players.length)} max={6} onChange={(v) => props.onConfigure({ maxPlayers: v })} />
-            <Stepper label="Baralhos" value={room.decks} min={2} max={4} onChange={(v) => props.onConfigure({ decks: v })} />
+          <h2 className="font-display text-base uppercase tracking-wide">Modo de jogo</h2>
+          <div className="mt-1">
+            <ModeCards value={room.mode} onChange={(m) => props.onConfigure({ mode: m })} label="Modo de jogo da sala" />
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-3">
+            <Stepper
+              label="Jogadores"
+              value={room.maxPlayers}
+              min={Math.max(2, room.players.length)}
+              max={6}
+              disabled={room.mode === "duplas"}
+              onChange={(v) => props.onConfigure({ maxPlayers: v })}
+            />
+            <Stepper
+              label="Baralhos"
+              value={room.decks}
+              min={room.mode === "curta" ? 1 : 2}
+              max={4}
+              disabled={room.mode === "curta"}
+              onChange={(v) => props.onConfigure({ decks: v })}
+            />
           </div>
           <RitmoPicker
             value={room.turnMs === 7000 ? 7 : 15}
@@ -1051,17 +1682,26 @@ function Lobby(props: {
           />
           <button
             type="button"
-            disabled={room.players.length < 2}
+            disabled={room.players.length < 2 || !duplasReady}
             onClick={props.onStart}
             className="comic-btn font-display mt-4 w-full rounded-2xl py-4 text-xl uppercase tracking-wide disabled:opacity-40"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
-            {room.players.length < 2 ? "Esperando pelo menos 2 jogadores" : "Começar a partida"}
+            {room.players.length < 2
+              ? "Esperando pelo menos 2 jogadores"
+              : !duplasReady
+                ? `Duplas precisa de 4 jogadores (agora ${room.players.length})`
+                : room.mode === "campeonato" && room.champMatchesDone >= room.championshipMatches
+                  ? "Começar novo campeonato"
+                  : room.mode === "campeonato" && room.champMatchesDone > 0
+                    ? `Começar partida ${room.champMatchesDone + 1} do campeonato`
+                    : "Começar a partida"}
           </button>
         </section>
       ) : (
         <p className="comic-panel mt-4 p-4 text-center text-sm font-semibold">
-          {room.decks} baralhos · até {room.maxPlayers} jogadores · {room.turnMs / 1000}s por jogada
+          Modo {meta.name} · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"} · até {room.maxPlayers}{" "}
+          jogadores · {room.turnMs / 1000}s por jogada
           {room.turnMs === 7000 ? " (relâmpago)" : ""}. Esperando o dono da sala começar…
         </p>
       )}
@@ -1133,6 +1773,7 @@ function Table(props: {
   onLobby: () => void;
   soundOn: boolean;
   onToggleSound: () => void;
+  showToast: (m: string) => void;
 }) {
   const { room } = props;
   const me = room.players.find((p) => p.id === room.you.playerId);
@@ -1144,9 +1785,23 @@ function Table(props: {
   const myTurn = room.turnId === room.you.playerId && room.status === "playing";
   const playableJoker = room.you.hand.find((c) => c.suit === null && room.you.playableIds.includes(c.id));
   const maxPile = Math.max(0, ...room.players.map((p) => p.pile));
-  // Coroa viva: quem está sozinho no topo dos pontos tinge a mesa de leve.
-  const leaders = room.players.filter((p) => !p.spectating && maxPile > 0 && p.pile === maxPile);
+  // Coroa viva: quem está sozinho no topo tinge a mesa de leve. Nas
+  // duplas vale o total da dupla; na sobrevivência, quem tem mais cartas.
+  const teamTotals: [number, number] = [0, 0];
+  for (const p of room.players) if (p.team === 0 || p.team === 1) teamTotals[p.team] += p.pile;
+  const maxTeamTotal = Math.max(...teamTotals);
+  const isLeaderPlayer = (p: Player): boolean => {
+    if (p.spectating) return false;
+    if (room.mode === "duplas") return maxTeamTotal > 0 && (p.team === 0 || p.team === 1) && teamTotals[p.team] === maxTeamTotal;
+    if (room.mode === "sobrevivencia") {
+      const maxHand = Math.max(0, ...room.players.filter((x) => !x.spectating).map((x) => x.handCount));
+      return room.deckCount === 0 && maxHand > 0 && p.handCount === maxHand && !p.eliminated;
+    }
+    return maxPile > 0 && p.pile === maxPile;
+  };
+  const leaders = room.players.filter(isLeaderPlayer);
   const soleLeader = leaders.length === 1 ? leaders[0] : undefined;
+  const myTeamTotal = me && (me.team === 0 || me.team === 1) ? teamTotals[me.team] : null;
 
   const suitOrder: Record<string, number> = { spades: 0, hearts: 1, diamonds: 2, clubs: 3 };
   const hand = [...room.you.hand].sort((a, b) => {
@@ -1323,13 +1978,25 @@ function Table(props: {
   const [dragState, setDragState] = useState<{ active: boolean; over: boolean }>({ active: false, over: false });
 
   return (
-    <div ref={rootRef} className="mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-2 pb-safe sm:px-4">
+    <div ref={rootRef} className="relative z-[1] mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-2 pb-safe sm:px-4 xl:max-w-7xl">
       {/* topo */}
       <header className="flex items-center gap-1.5 pb-1 pt-2.5">
-        <span className="comic-chip font-display flex h-9 items-center rounded-full px-3 text-sm tracking-widest">{room.code}</span>
+        <button
+          type="button"
+          onClick={() => void shareRoom(room.code, props.showToast)}
+          aria-label={`Compartilhar sala ${room.code}`}
+          title="Compartilhar sala"
+          className="comic-chip font-display flex h-9 items-center gap-1.5 rounded-full px-3 text-sm tracking-widest"
+        >
+          {room.code}
+          <Icon name="share" size={15} />
+        </button>
         <span className="comic-chip flex h-9 items-center whitespace-nowrap rounded-full px-3 text-xs font-black">
-          Vaza {Math.max(1, room.trickNumber)}
-          <span className="hidden sm:inline"> · {room.decks} baralhos</span>
+          {modeMeta(room.mode).short}
+          {room.mode === "campeonato" &&
+            ` · partida ${Math.min(room.champMatchesDone + (room.status === "playing" ? 1 : 0), room.championshipMatches)}/${room.championshipMatches}`}
+          <span className="hidden md:inline"> · Vaza {Math.max(1, room.trickNumber)}</span>
+          <span className="hidden lg:inline"> · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"}</span>
         </span>
         <span className="flex-1" />
         <IconBtn label="Placar e histórico" onClick={props.onScore}>
@@ -1356,7 +2023,7 @@ function Table(props: {
             key={p.id}
             player={p}
             room={room}
-            isLeader={maxPile > 0 && p.pile === maxPile}
+            isLeader={isLeaderPlayer(p)}
             remainingS={remainingS}
             timePct={timePct}
             urgent={urgent}
@@ -1367,7 +2034,7 @@ function Table(props: {
           <SeatChip
             player={me}
             room={room}
-            isLeader={maxPile > 0 && me.pile === maxPile}
+            isLeader={isLeaderPlayer(me)}
             remainingS={remainingS}
             timePct={timePct}
             urgent={urgent}
@@ -1617,9 +2284,14 @@ function Table(props: {
           {status}
         </p>
         <span className="comic-chip inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
-          <strong>{me?.pile ?? 0} pontos</strong>
-          {me && maxPile > 0 && me.pile === maxPile && (
-            <span role="img" aria-label="Você lidera nos pontos" className="anim-crown-live">
+          <strong>
+            {me?.pile ?? 0} pontos
+            {room.mode === "duplas" && myTeamTotal !== null && ` · dupla ${myTeamTotal}`}
+            {room.mode === "campeonato" && me && ` · campeonato ${me.champPoints + (room.status === "finished" ? 0 : me.pile)}`}
+            {room.mode === "sobrevivencia" && me && (me.eliminated ? " · você saiu" : ` · mão ${me.handCount}`)}
+          </strong>
+          {me && isLeaderPlayer(me) && (
+            <span role="img" aria-label="Você lidera" className="anim-crown-live">
               <CrownMark size={16} />
             </span>
           )}
@@ -1631,7 +2303,7 @@ function Table(props: {
             className="comic-chip whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-black"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
-            Pote: {potCount} cartas em jogo
+            Pote: {potCount} cartas{room.mode === "coringa-maluco" ? ` · ${room.potPoints} pontos` : ""} em jogo
           </span>
         )}
         {myTurn && room.you.canDraw && (
@@ -1649,11 +2321,12 @@ function Table(props: {
           <button
             type="button"
             onClick={props.onCollect}
-            aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.length + potCount} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`}
+            aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`}
             className="comic-btn font-display whitespace-nowrap rounded-full px-4 py-1.5 text-sm uppercase tracking-wide"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
-            Recolher vaza · +{room.trick.length + potCount} pts
+            Recolher vaza · +
+            {room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pts
           </button>
         )}
         {myTurn && playableJoker && (
@@ -1671,7 +2344,9 @@ function Table(props: {
 
       {room.status === "playing" && room.deckCount === 0 && (
         <p className="px-2 pt-1 text-center text-[11px] font-bold leading-tight" style={{ color: "var(--page-dim)" }}>
-          Baralho acabou: sem o naipe, recolhe a vaza e abre outra. Quem zerar a mão encerra a partida depois da vaza resolvida; cartas restantes nas mãos valem 1 ponto cada pro dono.
+          {room.mode === "sobrevivencia"
+            ? "Baralho acabou: sem o naipe, recolhe a vaza e abre outra. Quem ficar sem cartas sai — vence o último com cartas na mão."
+            : "Baralho acabou: sem o naipe, recolhe a vaza e abre outra. Quem zerar a mão encerra a partida depois da vaza resolvida; cartas restantes nas mãos valem 1 ponto cada pro dono."}
         </p>
       )}
 
@@ -1693,7 +2368,13 @@ function Table(props: {
       />
 
       {room.status === "finished" && finishedShown && (
-        <FinishedPanel room={room} onRematch={props.onRematch} onLobby={props.onLobby} onLeave={props.onLeave} />
+        <FinishedPanel
+          room={room}
+          onRematch={props.onRematch}
+          onLobby={props.onLobby}
+          onLeave={props.onLeave}
+          onShare={() => void shareRoom(room.code, props.showToast)}
+        />
       )}
 
       {/* cartas da vaza voando até o ganhador (ou pro pote, no empate) */}
@@ -2202,6 +2883,32 @@ function Hand(props: {
         ) : null}
       </div>
 
+      {/* sombra da carta seguindo o dedo: elipse macia sob a carta no ar,
+          deslocada contra a inclinação e mais fechada sobre a mesa */}
+      {drag && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed left-0 top-0 z-[69]"
+          style={{
+            width: drag.w * 0.98,
+            height: drag.w * 0.34,
+            borderRadius: "50%",
+            background:
+              "radial-gradient(ellipse at center, rgba(10,10,10,0.5) 0%, rgba(10,10,10,0.28) 55%, rgba(10,10,10,0) 78%)",
+            filter: "blur(5px)",
+            opacity: drag.phase === "drag" ? (drag.over ? 0.95 : 0.75) : 0.45,
+            transform:
+              drag.phase === "drag"
+                ? `translate(${drag.x - drag.w * 0.49 - drag.tilt * 1.6}px, ${drag.y + drag.w * 0.58}px) rotate(${drag.tilt * 0.45}deg) scale(${drag.over ? 0.92 : 1.08}, 1)`
+                : `translate(${drag.tx - drag.w * 0.49}px, ${drag.ty + drag.w * 0.42}px) scale(0.7, 0.8)`,
+            transition:
+              drag.phase === "drag"
+                ? "opacity 0.12s ease"
+                : "transform 0.21s cubic-bezier(0.3, 0.7, 0.3, 1), opacity 0.21s ease",
+            willChange: "transform, opacity",
+          }}
+        />
+      )}
       {/* carta no ar: segue o dedo/mouse e voa até a mesa ao soltar */}
       {drag && (
         <div
@@ -2210,7 +2917,7 @@ function Hand(props: {
           style={{
             width: drag.w,
             lineHeight: 0,
-            filter: "drop-shadow(0 14px 14px rgba(10,10,10,0.4))",
+            filter: "drop-shadow(0 16px 16px rgba(10,10,10,0.45))",
             transform:
               drag.phase === "drag"
                 ? `translate(${drag.x - drag.w / 2}px, ${drag.y - (drag.w * 1.4) / 2}px) rotate(${drag.tilt}deg) scale(1.07)`
@@ -2229,7 +2936,11 @@ function Hand(props: {
 }
 
 function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined): string {
-  const finalTrick = room.status === "playing" && !!room.zeroedById;
+  const finalTrick = room.status === "playing" && !!room.zeroedById && room.mode !== "sobrevivencia";
+  const mePlayer = room.players.find((p) => p.id === room.you.playerId);
+  if (room.mode === "sobrevivencia" && room.status === "playing" && mePlayer?.eliminated) {
+    return "Você ficou sem cartas e saiu da sobrevivência — assista quem fica por último!";
+  }
   if (room.you.spectating && room.status === "playing") {
     return finalTrick
       ? "Última vaza — você está assistindo e entra jogando na próxima partida."
@@ -2237,6 +2948,18 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
   }
   if (room.status === "finished") {
     const names = room.players.filter((p) => room.winners.includes(p.id)).map((p) => (p.id === room.you.playerId ? "Você" : p.name));
+    if (room.mode === "sobrevivencia") {
+      return room.winners.includes(room.you.playerId)
+        ? room.winners.length > 1
+          ? `Todos zeraram juntos — ${names.join(" e ")} dividem a coroa no desempate por pontos!`
+          : "Você sobreviveu por último — Rei do Monte!"
+        : `${names.join(" e ")} ${room.winners.length > 1 ? "dividem a coroa" : "sobreviveu por último e fica com a coroa"}.`;
+    }
+    if (room.mode === "duplas") {
+      return room.winners.includes(room.you.playerId)
+        ? `Sua dupla venceu — ${names.join(" e ")} são os Reis do Monte!`
+        : `A dupla ${names.join(" e ")} fica com a coroa.`;
+    }
     return room.winners.includes(room.you.playerId)
       ? room.winners.length > 1
         ? `Empate no topo — ${names.join(" e ")} dividem a coroa!`
@@ -2334,7 +3057,7 @@ function SeatChip({
         boxShadow: isTurn ? "0 0 0 2px var(--ink-line), 2px 2px 0 rgba(10,10,10,0.8)" : "2px 2px 0 rgba(10,10,10,0.8)",
       }}
       role={isTurn ? "status" : undefined}
-      aria-label={`${isMe ? "Você" : player.name}${player.isBot ? ", robô" : ""}: ${player.handCount} cartas na mão, ${player.pile} pontos${isTurn ? `, jogando agora${remainingS !== null ? `, ${remainingS} segundos restantes` : ""}` : ""}`}
+      aria-label={`${isMe ? "Você" : player.name}${player.isBot ? ", robô" : ""}${room.mode === "duplas" && player.team !== null ? `, dupla ${player.team === 0 ? "A" : "B"}` : ""}${player.eliminated ? ", fora da sobrevivência" : ""}: ${player.handCount} cartas na mão, ${player.pile} pontos${isTurn ? `, jogando agora${remainingS !== null ? `, ${remainingS} segundos restantes` : ""}` : ""}`}
     >
       {isTurn && <TurnCircle remainingS={remainingS} timePct={timePct} urgent={urgent} mine={isMe} />}
       <Avatar player={player} size={24} />
@@ -2348,28 +3071,60 @@ function SeatChip({
           )}
         </span>
         <span className="mt-0.5 block whitespace-nowrap text-[9px] font-bold" style={{ color: "rgba(20,20,20,0.62)" }}>
-          {player.spectating ? "assistindo" : `mão ${player.handCount} · ${player.pile} pts`}
+          {player.spectating
+            ? "assistindo"
+            : player.eliminated
+              ? `fora · ${player.pile} pts`
+              : room.mode === "duplas" && player.team !== null
+                ? `dupla ${player.team === 0 ? "A" : "B"} · mão ${player.handCount} · ${player.pile} pts`
+                : `mão ${player.handCount} · ${player.pile} pts`}
         </span>
       </span>
     </div>
   );
 }
 
-function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () => void; onLeave: () => void }) {
+function FinishedPanel(props: {
+  room: Room;
+  onRematch: () => void;
+  onLobby: () => void;
+  onLeave: () => void;
+  onShare: () => void;
+}) {
   const { room } = props;
   const ranked = room.players.filter((p) => !p.spectating).sort((a, b) => b.pile - a.pile);
   const spectators = room.players.filter((p) => p.spectating);
   const iWon = room.winners.includes(room.you.playerId);
+  const meta = modeMeta(room.mode);
   // Fechamento declarado: quem zerou, última vaza + pote, mãos restantes.
   const summary = room.endSummary;
   const nameOf = (id: string | null | undefined) =>
     id === room.you.playerId ? "Você" : room.players.find((p) => p.id === id)?.name ?? "";
   const zeroedId = summary?.zeroedById ?? room.zeroedById;
+  const survivorId = summary?.survivorId ?? null;
   const handScored = summary?.handPoints.filter((h) => h.points > 0) ?? [];
   const handPointsOf = new Map((summary?.handPoints ?? []).map((h) => [h.playerId, h.points]));
+  const teamTotals: [number, number] = [0, 0];
+  for (const p of room.players) if (p.team === 0 || p.team === 1) teamTotals[p.team] += p.pile;
+  const champRanked = [...room.players]
+    .filter((p) => !p.spectating)
+    .sort((a, b) => b.champPoints - a.champPoints || b.champWins - a.champWins);
+  const champDone = room.mode === "campeonato" && room.champMatchesDone >= room.championshipMatches;
+  const champMax = Math.max(0, ...champRanked.map((p) => p.champPoints));
+  const champions = champRanked.filter((p) => p.champPoints === champMax);
+  const iAmChampion = champDone && champions.some((p) => p.id === room.you.playerId);
+
   const closingLines: string[] = [];
   if (summary) {
-    if (zeroedId) closingLines.push(`${nameOf(zeroedId)} zerou a mão primeiro e encerrou a partida.`);
+    if (room.mode === "sobrevivencia") {
+      closingLines.push(
+        survivorId
+          ? `${nameOf(survivorId)} ficou por último com cartas na mão e venceu a sobrevivência.`
+          : "Todos ficaram sem cartas ao mesmo tempo: a coroa foi decidida nos pontos do monte.",
+      );
+    } else if (zeroedId) {
+      closingLines.push(`${nameOf(zeroedId)} zerou a mão primeiro e encerrou a partida.`);
+    }
     if (summary.finalTrickWinnerId) {
       const winner = nameOf(summary.finalTrickWinnerId);
       const potText = summary.potPoints > 0 ? ` + ${summary.potPoints} do pote acumulado` : "";
@@ -2395,8 +3150,55 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
     if (summary.deckLeft > 0) {
       closingLines.push(`As ${summary.deckLeft} cartas ainda no baralho não valeram pontos.`);
     }
-    closingLines.push("Zerar a mão encerra a partida; a coroa é de quem somou mais pontos.");
+    if (room.mode === "coringa-maluco") {
+      closingLines.push("Coringa maluco: cada coringa levado em vaza, pote ou recolhida valeu 2 pontos.");
+    }
+    if (room.mode === "duplas") {
+      closingLines.push(
+        `Duplas: A somou ${teamTotals[0]} pontos e B somou ${teamTotals[1]} — a coroa é da dupla com o maior total.`,
+      );
+    } else if (room.mode === "sobrevivencia") {
+      closingLines.push("Na sobrevivência os pontos são só o placar (e o desempate): quem manda é ficar com cartas.");
+    } else if (room.mode === "campeonato") {
+      closingLines.push(
+        champDone
+          ? `Campeonato fechado em ${room.championshipMatches} partidas: campeão é quem acumulou mais pontos na tabela.`
+          : `Campeonato: partida ${room.champMatchesDone} de ${room.championshipMatches} somada na tabela. A próxima continua na mesma sala.`,
+      );
+    } else {
+      closingLines.push("Zerar a mão encerra a partida; a coroa é de quem somou mais pontos.");
+    }
   }
+
+  const title = champDone
+    ? iAmChampion
+      ? champions.length > 1
+        ? "Campeonato dividido!"
+        : "Você é o campeão da sala!"
+      : "Campeonato fechado"
+    : room.mode === "sobrevivencia"
+      ? iWon
+        ? room.winners.length > 1
+          ? "Coroa dividida!"
+          : "Você sobreviveu!"
+        : "Fim da sobrevivência"
+      : room.mode === "duplas"
+        ? iWon
+          ? "Sua dupla é Rei do Monte!"
+          : "Fim da partida"
+        : iWon
+          ? room.winners.length > 1
+            ? "Coroa dividida!"
+            : "Você é o Rei do Monte!"
+          : "Fim da partida";
+
+  const rematchLabel =
+    room.mode === "campeonato"
+      ? champDone
+        ? "Novo campeonato"
+        : `Próxima partida · ${room.champMatchesDone + 1}/${room.championshipMatches}`
+      : "Revanche";
+
   return (
     <div
       className="pop-page fixed inset-0 z-40 flex flex-col"
@@ -2404,8 +3206,9 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
       aria-label="Fim da partida"
       style={{ height: "100dvh" }}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-6">
-        <div className="mx-auto w-full max-w-xl">
+      <LivingBackground />
+      <div className="relative z-[1] min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-6">
+        <div className="mx-auto w-full max-w-xl lg:max-w-2xl">
           <div className="relative mx-auto w-fit">
             <div aria-hidden className="absolute -left-9 top-1">
               <Lightning size={22} />
@@ -2415,14 +3218,13 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
             </div>
             <CrownMark size={84} />
           </div>
-          <h2 className="font-display title-pop mt-3 text-center text-4xl uppercase leading-tight">
-            {iWon ? (room.winners.length > 1 ? "Coroa dividida!" : "Você é o Rei do Monte!") : "Fim da partida"}
-          </h2>
-          {iWon && (
-            <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
-              Maior pontuação da mesa — cada carta valeu 1 ponto.
-            </p>
-          )}
+          <h2 className="font-display title-pop mt-3 text-center text-4xl uppercase leading-tight">{title}</h2>
+          <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
+            Modo {meta.name}
+            {room.mode === "campeonato" && ` · partida ${room.champMatchesDone} de ${room.championshipMatches}`}
+            {iWon && room.mode !== "sobrevivencia" && " · maior pontuação da mesa"}
+            {room.mode === "sobrevivencia" && survivorId && ` · ${nameOf(survivorId)} ficou com cartas por último`}
+          </p>
           {closingLines.length > 0 ? (
             <section aria-label="Como a partida fechou" className="comic-panel mt-4 p-4 text-left">
               <h3 className="font-display text-sm uppercase tracking-wide">Como fechou</h3>
@@ -2437,12 +3239,70 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
             room.lastTrick.winnerId && (
               <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
                 A última vaza empatou na maior carta e não sobraram cartas pra disputar o pote de{" "}
-                {room.lastTrick.potCards} cartas — ele ficou com{" "}
+                {room.lastTrick.potCardCount} cartas — ele ficou com{" "}
                 {room.players.find((p) => p.id === room.lastTrick?.winnerId)?.name}, que jogou a maior primeiro.
               </p>
             )
           )}
-          <ol className="mt-5 space-y-2 text-left">
+
+          {room.mode === "duplas" && (
+            <section aria-label="Placar das duplas" className="mt-4 grid grid-cols-2 gap-3">
+              {[0, 1].map((team) => {
+                const members = room.players.filter((p) => p.team === team);
+                const won = members.some((p) => room.winners.includes(p.id));
+                return (
+                  <div
+                    key={team}
+                    className="comic-panel p-4 text-center"
+                    style={won ? { background: "#ffffff" } : undefined}
+                  >
+                    <div className="font-display text-sm uppercase tracking-wide">
+                      Dupla {team === 0 ? "A" : "B"}
+                      {won && (
+                        <span role="img" aria-label="Dupla vencedora" className="ml-1.5 inline-flex align-middle">
+                          <CrownMark size={18} />
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-sm font-bold leading-snug">
+                      {members.map((p) => (p.id === room.you.playerId ? "Você" : p.name)).join(" + ")}
+                    </div>
+                    <div className="font-display mt-1 text-2xl">{teamTotals[team]} pontos</div>
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
+          {room.mode === "campeonato" && (
+            <section aria-label="Tabela do campeonato" className="comic-panel mt-4 p-4">
+              <h3 className="font-display text-sm uppercase tracking-wide">
+                Tabela do campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas
+              </h3>
+              <ol className="mt-2 space-y-1.5">
+                {champRanked.map((p, i) => (
+                  <li key={p.id} className="flex items-center gap-2.5 text-sm font-bold">
+                    <span className="font-display w-7 text-center">{i + 1}º</span>
+                    <Avatar player={p} size={28} />
+                    <span className="min-w-0 flex-1 truncate">
+                      {p.name}
+                      {p.id === room.you.playerId ? " (você)" : ""}
+                      {champDone && champions.some((c) => c.id === p.id) && (
+                        <span role="img" aria-label="Campeão do campeonato" className="ml-1.5 inline-flex align-middle">
+                          <CrownMark size={17} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0">
+                      {p.champPoints} pontos · {p.champWins} {p.champWins === 1 ? "vitória" : "vitórias"}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          <ol className="mt-5 space-y-2 text-left" aria-label="Pontuação da partida">
             {ranked.map((p, i) => (
               <li
                 key={p.id}
@@ -2459,12 +3319,40 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
                       <CrownMark size={19} />
                     </span>
                   )}
-                  {p.id === zeroedId && (
+                  {room.mode === "duplas" && p.team !== null && (
+                    <span
+                      className="ml-1.5 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
+                      style={{
+                        background: p.team === 0 ? "var(--accent)" : "var(--accent2)",
+                        color: p.team === 0 ? "#141414" : "#ffffff",
+                        border: "2px solid var(--ink-line)",
+                      }}
+                    >
+                      Dupla {p.team === 0 ? "A" : "B"}
+                    </span>
+                  )}
+                  {p.id === survivorId && (
+                    <span
+                      className="ml-1.5 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
+                      style={{ background: "var(--accent)", color: "#141414", border: "2px solid var(--ink-line)" }}
+                    >
+                      último com cartas
+                    </span>
+                  )}
+                  {room.mode !== "sobrevivencia" && p.id === zeroedId && (
                     <span
                       className="ml-1.5 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
                       style={{ background: "var(--accent)", color: "#141414", border: "2px solid var(--ink-line)" }}
                     >
                       zerou a mão
+                    </span>
+                  )}
+                  {p.eliminated && room.mode === "sobrevivencia" && (
+                    <span
+                      className="ml-1.5 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
+                      style={{ background: "#ffffff", color: "var(--muted)", border: "2px solid var(--ink-line)" }}
+                    >
+                      saiu sem cartas
                     </span>
                   )}
                 </span>
@@ -2481,22 +3369,34 @@ function FinishedPanel(props: { room: Room; onRematch: () => void; onLobby: () =
           </ol>
           <p className="mt-4 text-center text-xs font-bold leading-relaxed" style={{ color: "var(--page-dim)" }}>
             {spectators.length > 0
-              ? `${spectators.map((p) => (p.id === room.you.playerId ? "Você entra" : `${p.name} entra`)).join(", ")} na revanche · `
+              ? `${spectators.map((p) => (p.id === room.you.playerId ? "Você entra" : `${p.name} entra`)).join(", ")} na próxima · `
               : "Mesma sala, mesmos jogadores · "}
-            {room.decks} baralhos · {room.turnMs / 1000}s por jogada
+            Modo {meta.name} · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"} · {room.turnMs / 1000}s por
+            jogada
             {room.turnMs === 7000 ? " (relâmpago)" : ""}
           </p>
         </div>
       </div>
-      <div className="px-4 pb-safe pt-2">
-        <div className="mx-auto flex w-full max-w-xl gap-2.5">
+      <div className="relative z-[1] px-4 pb-safe pt-2">
+        <div className="mx-auto flex w-full max-w-xl flex-wrap gap-2.5 lg:max-w-2xl">
           <button
             type="button"
+            data-nav-primary="true"
             onClick={props.onRematch}
-            className="comic-btn font-display flex-1 rounded-2xl py-3.5 text-xl uppercase"
+            className="comic-btn font-display min-w-[180px] flex-1 rounded-2xl py-3.5 text-xl uppercase"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
-            Revanche
+            {rematchLabel}
+          </button>
+          <button
+            type="button"
+            onClick={props.onShare}
+            aria-label={`Compartilhar sala ${room.code}`}
+            className="comic-btn font-display inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-lg uppercase"
+            style={{ background: "var(--accent2)", color: "#ffffff" }}
+          >
+            <Icon name="share" size={19} />
+            Compartilhar
           </button>
           {room.you.isHost && (
             <button
@@ -2560,6 +3460,14 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Relógio da jogada", "Cada jogada tem no máximo 15 segundos (7 no modo relâmpago, escolhido ao criar a sala). O círculo sobre o jogador da vez mostra o tempo restante. Você pode jogar, comprar ou recolher a qualquer momento da sua vez — o relógio é só o limite. Se o tempo estourar, a jogada é automática: quem tem o naipe joga a maior carta do naipe; quem não tem compra automaticamente até vir o naipe e joga; sem baralho e sem o naipe, recolhe a vaza e abre outra. Na última vaza vale o mesmo: o relógio e os robôs jogam a carta devida e a partida encerra — nada continua depois do fim."],
     ["Entrar no meio", "Amigo que entrar com o código durante a partida assiste como espectador e entra jogando na próxima partida ou revanche."],
     ["Vitória", "Zerar a mão encerra a partida, mas não garante a coroa: depois da última vaza resolvida e das mãos restantes contadas, quem tiver mais pontos é o Rei do Monte. Empate nos pontos divide a coroa."],
+    ["Modo Duplas 2×2", "Exatamente 4 jogadores, parceiros frente a frente (lugares 1 e 3 contra 2 e 4, duplas A e B). As regras da vaza são as mesmas, mas a coroa é da dupla com mais pontos somados dos dois parceiros. Vale segurar a carta forte quando seu parceiro já está ganhando a vaza!"],
+    ["Modo Sem coringa", "Os baralhos são montados sem os coringas: não há carta opcional nem fuga — sem o naipe, compra até achar (ou recolhe, se o baralho acabou)."],
+    ["Modo Coringa maluco", "O coringa continua o mais forte e opcional, mas cada coringa levado numa vaza, no pote acumulado ou numa recolhida vale 2 pontos em vez de 1. Coringa que sobrar na mão no fim vale 1 ponto, como qualquer carta restante; no baralho, não vale nada."],
+    ["Modo Partida curta", "1 baralho só (52 cartas + 2 coringas) e mão inicial de 5 cartas pra todo mundo. O resto é igual: quem zerar a mão encerra depois da última vaza."],
+    ["Modo Sobrevivência", "Aqui zerar a mão NÃO encerra a partida: enquanto houver baralho, a compra pós-vaza refaz sua mão. Quando o baralho acaba e você fica sem cartas, está fora e só assiste. Vence quem ficar por último com cartas na mão — o pote pendente fica com o sobrevivente. Se todos zerarem juntos na mesma vaza, a coroa é decidida nos pontos do monte."],
+    ["Modo Campeonato da sala", "5 partidas seguidas na mesma sala, regras clássicas, com os pontos de cada partida acumulando numa tabela (vitórias também contam). Quem tiver mais pontos acumulados depois da 5ª partida é o campeão da sala; a revanche seguinte começa um campeonato novo, com a tabela zerada. O dono pode zerar a tabela no lobby."],
+    ["Convidar e reconectar", "No lobby (e tocando no código da sala na mesa) o botão Compartilhar sala manda link + código — pelo WhatsApp, por exemplo. Quem abre o link já cai na tela inicial com o código preenchido. Se a internet cair ou a aba fechar, reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão, e um aviso discreto mostra enquanto reconecta."],
+    ["Teclado e controle", "Nos menus principais (início, lobby, fim de partida e janelas), as setas do teclado e o D-pad/analógico do controle movem um foco bem visível; Enter ou o botão A confirma, Esc ou o botão B volta."],
   ];
   return (
     <Modal title="Como jogar" onClose={onClose}>
@@ -2579,8 +3487,63 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
   const { room } = props;
   const ranked = [...room.players].sort((a, b) => b.pile - a.pile);
   const lastWinner = room.lastTrick ? room.players.find((p) => p.id === room.lastTrick?.winnerId) : undefined;
+  const teamTotals: [number, number] = [0, 0];
+  for (const p of room.players) if (p.team === 0 || p.team === 1) teamTotals[p.team] += p.pile;
   return (
-    <Modal title="Placar da mesa" onClose={props.onClose}>
+    <Modal title={`Placar · ${modeMeta(room.mode).name}`} onClose={props.onClose}>
+      {room.mode === "duplas" && (
+        <div className="mb-3 grid grid-cols-2 gap-2.5" aria-label="Placar das duplas">
+          {[0, 1].map((team) => (
+            <div
+              key={team}
+              className="rounded-2xl px-3 py-2 text-center"
+              style={{ border: "2.5px solid var(--ink-line)", background: team === 0 ? "var(--accent)" : "var(--accent2)", color: team === 0 ? "#141414" : "#ffffff" }}
+            >
+              <div className="font-display text-sm uppercase">Dupla {team === 0 ? "A" : "B"}</div>
+              <div className="text-xs font-bold">
+                {room.players.filter((p) => p.team === team).map((p) => p.name).join(" + ")}
+              </div>
+              <div className="font-display text-xl">{teamTotals[team]} pontos</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {room.mode === "campeonato" && (
+        <section className="mb-3 rounded-2xl p-3" aria-label="Tabela do campeonato" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
+          <h3 className="font-display text-sm uppercase tracking-wide">
+            Campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas somadas
+          </h3>
+          <ol className="mt-1.5 space-y-1 text-sm font-bold">
+            {[...room.players]
+              .sort((a, b) => b.champPoints - a.champPoints)
+              .map((p, i) => (
+                <li key={p.id} className="flex items-center gap-2">
+                  <span className="font-display w-6 text-center">{i + 1}º</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {p.name}
+                    {p.id === room.you.playerId ? " (você)" : ""}
+                  </span>
+                  <span>
+                    {p.champPoints} pontos · {p.champWins} {p.champWins === 1 ? "vitória" : "vitórias"}
+                  </span>
+                </li>
+              ))}
+          </ol>
+          {room.status === "playing" && (
+            <p className="mt-1 text-xs font-semibold" style={{ color: "var(--muted)" }}>
+              A partida atual entra na tabela quando fechar.
+            </p>
+          )}
+        </section>
+      )}
+      {room.mode === "sobrevivencia" && room.status === "playing" && (
+        <p className="mb-3 rounded-2xl px-3 py-2 text-sm font-bold" role="status" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
+          Ainda com cartas:{" "}
+          {room.players.filter((p) => !p.spectating && !p.eliminated && p.handCount > 0).map((p) => p.name).join(", ") || "ninguém"}
+          {room.players.some((p) => p.eliminated) &&
+            ` · fora: ${room.players.filter((p) => p.eliminated).map((p) => p.name).join(", ")}`}
+        </p>
+      )}
       <ol className="space-y-1.5">
         {ranked.map((p, i) => (
           <li
@@ -2595,6 +3558,8 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
               {p.id === room.you.playerId ? " (você)" : ""}
               {p.isBot ? " · robô" : ""}
               {p.spectating ? " · assistindo" : ""}
+              {room.mode === "duplas" && p.team !== null ? ` · dupla ${p.team === 0 ? "A" : "B"}` : ""}
+              {p.eliminated ? " · fora" : ""}
             </span>
             <span className="shrink-0 text-sm font-black">{p.pile} pontos</span>
             <span className="hidden shrink-0 text-xs font-semibold sm:inline" style={{ color: "var(--muted)" }}>
@@ -2622,8 +3587,8 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
               ? lastWinner
                 ? room.endSummary?.tiedFinalTrick && room.endSummary.finalTrickPoints > 0
                   ? `Última vaza (${room.lastTrick.number}) — empate na maior carta; ela (${room.endSummary.finalTrickPoints})${room.endSummary.potPoints > 0 ? ` + o pote (${room.endSummary.potPoints})` : ""} ficou com ${lastWinner.name}, que jogou a maior primeiro`
-                  : `Última vaza (${room.lastTrick.number}) — empate na maior carta; o pote de ${room.lastTrick.potCards} cartas ficou com ${lastWinner.name}, que jogou a maior primeiro`
-                : `Última vaza (${room.lastTrick.number}) — empate na maior carta: pote de ${room.lastTrick.potCards} cartas em jogo`
+                  : `Última vaza (${room.lastTrick.number}) — empate na maior carta; o pote de ${room.lastTrick.potCardCount} cartas ficou com ${lastWinner.name}, que jogou a maior primeiro`
+                : `Última vaza (${room.lastTrick.number}) — empate na maior carta: pote de ${room.lastTrick.potCardCount} cartas em jogo`
               : `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} levou (+${room.lastTrick.potCards} pontos)`}
           </h3>
           <div className="mt-2 flex flex-wrap gap-2.5">
