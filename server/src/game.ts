@@ -1,0 +1,779 @@
+// Rei do Monte — pure game engine (server-authoritative).
+//
+// Rules implemented exactly as requested:
+// - 2..6 players, 2..4 full decks (52 cards + 2 jokers each).
+// - Everyone starts with 3 random cards.
+// - The trick leader plays any card and sets the suit; the others must
+//   follow that suit. Highest card of the suit wins the trick and takes
+//   every played card into their pile; the winner leads the next trick.
+// - After each trick everyone draws 1 card (while the deck lasts).
+// - A player without the led suit must buy cards until they get one of
+//   the suit — and then they are forced to play that card.
+// - The joker can be played on any suit and is the ONLY optional card:
+//   with the suit in hand you may play the joker instead; without the
+//   suit you may play the joker instead of buying. The joker is the
+//   strongest card of the trick.
+// - End: when deck and hands run out, whoever has the most cards in
+//   their pile wins (ties share the crown).
+//
+// Clarified edge cases (also stated in the in-game rules):
+// - Tie at the top (the highest card played twice or more in the same
+//   trick — same rank+suit from multiple decks, or several jokers): the
+//   trick is NOT awarded. Its cards accumulate in a pot on the table and
+//   the player who played the tied highest card FIRST leads the next
+//   trick, free to lead another suit. Whoever wins that trick takes the
+//   whole pot plus the new trick's cards (1 point per card). Repeated
+//   ties keep accumulating, without limit, until someone wins a trick.
+//   Everyone still draws 1 card after a tied trick, as after any trick.
+// - If the game must end with a pot still pending (no cards left to
+//   dispute it, or the anti-infinite sweep), the pot goes to the player
+//   who first played the tied highest card of the last tied trick.
+//   Collecting a trick (deck exhausted, no suit) also collects the pot.
+// - If the leader opens with a joker, the next suited card defines the
+//   suit everyone must follow; the joker stays the strongest card.
+// - If the deck is exhausted (including running out mid-buy) and the
+//   player whose turn it is has no card of the led suit, they collect
+//   the trick into their own pile and open a new trick with a card of
+//   another suit (a joker may be spent instead of collecting).
+// - Anti-infinite endgame: with more than 2 players, once the deck is
+//   empty and fewer cards remain in hands than there are players in
+//   the match (not enough for one more full trick), every remaining
+//   hand goes straight to its owner's pile — 1 point per card — and
+//   the game ends. The same sweep applies when only one player still
+//   holds cards, at any table size.
+
+export type Suit = "spades" | "hearts" | "diamonds" | "clubs";
+export const SUITS: Suit[] = ["spades", "hearts", "diamonds", "clubs"];
+
+export interface CardT {
+  id: string;
+  suit: Suit | null; // null = joker
+  rank: number; // 2..14 (11 J, 12 Q, 13 K, 14 A), 15 = joker
+}
+
+export interface PlayerT {
+  id: string;
+  name: string;
+  token: string; // secret seat token; "" for bots
+  viewerKey: string; // verified Muse identity bound to the seat ("" if none)
+  isBot: boolean;
+  hand: CardT[];
+  /** Entrou no meio da partida: assiste e joga a partir da próxima. */
+  spectating?: boolean;
+  pile: number;
+  tricks: number;
+}
+
+export interface TrickPlay {
+  playerId: string;
+  card: CardT;
+}
+
+export interface GameEvent {
+  id: number;
+  kind: "play" | "draw" | "trick" | "join" | "leave" | "system" | "win" | "joker" | "collect" | "tie";
+  playerId: string | null;
+  text: string;
+  at: number;
+}
+
+export type RoomStatus = "lobby" | "playing" | "finished";
+export type ThemeId = "monte" | "marmore" | "taverna" | "neon" | "pergaminho";
+export const THEMES: ThemeId[] = ["monte", "marmore", "taverna", "neon", "pergaminho"];
+
+export interface GameState {
+  status: RoomStatus;
+  code: string;
+  hostId: string;
+  maxPlayers: number;
+  decks: number;
+  theme: ThemeId;
+  players: PlayerT[];
+  deck: CardT[];
+  trick: TrickPlay[];
+  ledSuit: Suit | null;
+  leaderId: string | null;
+  turnId: string | null;
+  forcedCardId: string | null;
+  trickNumber: number;
+  /** Cartas acumuladas de vazas empatadas no topo, aguardando vencedor. */
+  pot?: TrickPlay[];
+  /** Quem jogou primeiro a maior carta da última vaza empatada (abre a próxima). */
+  potLeaderId?: string | null;
+  lastTrick: {
+    number: number;
+    plays: TrickPlay[];
+    /** null numa vaza empatada ainda em disputa no pote. */
+    winnerId: string | null;
+    ledSuit: Suit | null;
+    /** A vaza empatou no topo e foi pro pote. */
+    tied?: boolean;
+    /** Empate: tamanho do pote acumulado. Vitória/recolhida: total de pontos levados (pote + vaza). */
+    potCards?: number;
+  } | null;
+  winners: string[];
+  events: GameEvent[];
+  eventSeq: number;
+  version: number;
+  lastMoveAt: number;
+  /** Prazo da jogada atual; null fora de partida. Estados antigos podem não ter. */
+  turnDeadlineAt: number | null;
+  /** Ritmo da sala: 15_000 padrão ou 7_000 no modo relâmpago. */
+  turnMs?: number;
+  /** IDs de jogadas já aplicadas (retry seguro sem duplicar compra/jogada). */
+  processedActionIds?: string[];
+  createdAt: number;
+}
+
+/** Tempo padrão de cada jogada antes da jogada automática. */
+export const TURN_MS = 15_000;
+/** Modo relâmpago: 7 segundos por jogada. */
+export const LIGHTNING_MS = 7_000;
+
+export function turnMsOf(state: GameState): number {
+  return state.turnMs === LIGHTNING_MS ? LIGHTNING_MS : TURN_MS;
+}
+
+function setTurn(state: GameState, playerId: string | null): void {
+  state.turnId = playerId;
+  state.turnDeadlineAt = playerId ? Date.now() + turnMsOf(state) : null;
+  state.lastMoveAt = Date.now();
+}
+
+export const BOT_NAMES = [
+  "Barão", "Duquesa", "Cavaleiro", "Rainha", "Bobo da Corte",
+  "Alquimista", "Capitão", "Maga", "Trovador", "Guardião",
+];
+
+export function randId(len = 10): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const buf = new Uint32Array(len);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (n) => chars[n % chars.length]).join("");
+}
+
+export function roomCode(): string {
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const buf = new Uint32Array(5);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (n) => chars[n % chars.length]).join("");
+}
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  const buf = new Uint32Array(a.length);
+  crypto.getRandomValues(buf);
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = (buf[i] ?? 0) % (i + 1);
+    const tmp = a[i] as T;
+    a[i] = a[j] as T;
+    a[j] = tmp;
+  }
+  return a;
+}
+
+export function buildDeck(decks: number): CardT[] {
+  const cards: CardT[] = [];
+  for (let d = 0; d < decks; d++) {
+    for (const suit of SUITS) {
+      for (let rank = 2; rank <= 14; rank++) {
+        cards.push({ id: `${d}-${suit}-${rank}`, suit, rank });
+      }
+    }
+    cards.push({ id: `${d}-joker-1`, suit: null, rank: 15 });
+    cards.push({ id: `${d}-joker-2`, suit: null, rank: 15 });
+  }
+  return shuffle(cards);
+}
+
+export function newRoom(code: string, hostName: string, maxPlayers: number, decks: number, theme: ThemeId, turnMs: number = TURN_MS): { state: GameState; host: PlayerT } {
+  const host: PlayerT = {
+    id: randId(8),
+    name: hostName,
+    token: randId(24),
+    viewerKey: "",
+    isBot: false,
+    hand: [],
+    pile: 0,
+    tricks: 0,
+  };
+  const state: GameState = {
+    status: "lobby",
+    code,
+    hostId: host.id,
+    maxPlayers,
+    decks,
+    theme,
+    players: [host],
+    deck: [],
+    trick: [],
+    ledSuit: null,
+    leaderId: null,
+    turnId: null,
+    forcedCardId: null,
+    trickNumber: 0,
+    pot: [],
+    potLeaderId: null,
+    lastTrick: null,
+    winners: [],
+    events: [],
+    eventSeq: 0,
+    version: 0,
+    lastMoveAt: Date.now(),
+    turnDeadlineAt: null,
+    turnMs: turnMs === LIGHTNING_MS ? LIGHTNING_MS : TURN_MS,
+    processedActionIds: [],
+    createdAt: Date.now(),
+  };
+  pushEvent(state, "system", host.id, `${hostName} criou a sala ${code}.`);
+  return { state, host };
+}
+
+export function pushEvent(state: GameState, kind: GameEvent["kind"], playerId: string | null, text: string): void {
+  state.eventSeq += 1;
+  state.events.push({ id: state.eventSeq, kind, playerId, text, at: Date.now() });
+  if (state.events.length > 40) state.events = state.events.slice(-40);
+}
+
+export function playerById(state: GameState, id: string | null): PlayerT | undefined {
+  return state.players.find((p) => p.id === id);
+}
+
+export function activePlayers(state: GameState): PlayerT[] {
+  return state.players.filter((p) => !p.spectating);
+}
+
+export function startGame(state: GameState): void {
+  // Espectadores entram jogando nesta partida (revanche/próxima).
+  for (const p of state.players) p.spectating = false;
+  state.deck = buildDeck(state.decks);
+  state.trick = [];
+  state.ledSuit = null;
+  state.forcedCardId = null;
+  state.trickNumber = 1;
+  state.pot = [];
+  state.potLeaderId = null;
+  state.lastTrick = null;
+  state.winners = [];
+  for (const p of state.players) {
+    p.hand = [];
+    p.pile = 0;
+    p.tricks = 0;
+  }
+  for (let i = 0; i < 3; i++) {
+    for (const p of state.players) {
+      const card = state.deck.pop();
+      if (card) p.hand.push(card);
+    }
+  }
+  const leader = state.players[Math.floor(Math.random() * state.players.length)] ?? state.players[0];
+  state.leaderId = leader?.id ?? null;
+  state.status = "playing";
+  setTurn(state, state.leaderId);
+  pushEvent(state, "system", null, `A partida começou! ${leader?.name ?? ""} abre a primeira vaza.`);
+}
+
+export interface LegalInfo {
+  playableIds: string[];
+  /** No suit card and no joker: the only move is buying. */
+  mustDraw: boolean;
+  /** Buying is allowed (no suit card in hand, deck remains). */
+  canDraw: boolean;
+  /** The card bought from the suit that must be played now. */
+  forcedCardId: string | null;
+  /** Deck exhausted and no suit card: collect the trick and open another. */
+  canCollect: boolean;
+}
+
+export function legalInfo(state: GameState, player: PlayerT): LegalInfo {
+  const none: LegalInfo = { playableIds: [], mustDraw: false, canDraw: false, forcedCardId: null, canCollect: false };
+  if (state.status !== "playing" || state.turnId !== player.id) return none;
+  if (state.forcedCardId) {
+    return { ...none, playableIds: [state.forcedCardId], forcedCardId: state.forcedCardId };
+  }
+  // Leader (empty trick) or suit not defined yet (joker led): anything goes.
+  if (state.trick.length === 0 || state.ledSuit === null) {
+    return { ...none, playableIds: player.hand.map((c) => c.id) };
+  }
+  const suitCards = player.hand.filter((c) => c.suit === state.ledSuit);
+  const jokers = player.hand.filter((c) => c.suit === null);
+  if (suitCards.length > 0) {
+    // Must follow suit; the joker is the only optional alternative.
+    return { ...none, playableIds: [...suitCards, ...jokers].map((c) => c.id) };
+  }
+  if (state.deck.length > 0) {
+    // No suit: buy until finding one — or spend the joker instead.
+    return { ...none, playableIds: jokers.map((c) => c.id), mustDraw: jokers.length === 0, canDraw: true };
+  }
+  // Deck exhausted and no suit card: collect the trick into your pile
+  // and open a new one with another suit — or spend a joker instead.
+  return { ...none, playableIds: jokers.map((c) => c.id), canCollect: player.hand.length > 0 };
+}
+
+export function drawCard(state: GameState, player: PlayerT): { ok: boolean; error?: string; drawn?: CardT; forced?: boolean } {
+  const info = legalInfo(state, player);
+  if (!info.canDraw) return { ok: false, error: "Você não pode comprar agora." };
+  const card = state.deck.pop();
+  if (!card) return { ok: false, error: "O baralho acabou." };
+  player.hand.push(card);
+  state.lastMoveAt = Date.now();
+  if (card.suit !== null && card.suit === state.ledSuit) {
+    state.forcedCardId = card.id;
+    pushEvent(state, "draw", player.id, `${player.name} comprou até achar o naipe — carta obrigatória!`);
+    return { ok: true, drawn: card, forced: true };
+  }
+  pushEvent(state, "draw", player.id, `${player.name} comprou uma carta.`);
+  return { ok: true, drawn: card, forced: false };
+}
+
+/**
+ * Compra de uma vez até achar o naipe (um toque só): as cartas compradas
+ * ficam na mão e a do naipe fica forçada. Se o baralho acabar antes,
+ * devolve forced=false e o jogador recolhe a vaza e abre outra (canCollect).
+ */
+export function drawUntilSuit(
+  state: GameState,
+  player: PlayerT,
+): { ok: boolean; error?: string; drawn?: CardT; forced?: boolean; drawnCount?: number } {
+  const info = legalInfo(state, player);
+  if (!info.canDraw) return { ok: false, error: "Você não pode comprar agora." };
+  let count = 0;
+  let last: CardT | undefined;
+  while (state.deck.length > 0) {
+    const card = state.deck.pop() as CardT;
+    player.hand.push(card);
+    count += 1;
+    last = card;
+    if (card.suit !== null && card.suit === state.ledSuit) {
+      state.forcedCardId = card.id;
+      state.lastMoveAt = Date.now();
+      pushEvent(
+        state,
+        "draw",
+        player.id,
+        count === 1
+          ? `${player.name} comprou e achou o naipe — carta obrigatória!`
+          : `${player.name} comprou ${count} cartas até achar o naipe — carta obrigatória!`,
+      );
+      return { ok: true, drawn: card, forced: true, drawnCount: count };
+    }
+  }
+  state.lastMoveAt = Date.now();
+  pushEvent(state, "draw", player.id, `${player.name} comprou ${count} carta(s) e o baralho acabou sem o naipe.`);
+  return { ok: true, drawn: last, forced: false, drawnCount: count };
+}
+
+/** Pote acumulado de vazas empatadas (estados antigos podem não ter o campo). */
+export function potOf(state: GameState): TrickPlay[] {
+  return state.pot ?? [];
+}
+
+/**
+ * Jogadas empatadas no topo da vaza, em ordem de jogada: coringas são os
+ * mais fortes; sem coringa, vale a maior carta do naipe da vaza. Uma só
+ * jogada = vencedora; duas ou mais = empate e a vaza vai pro pote.
+ */
+function topContenders(state: GameState): TrickPlay[] {
+  const jokers = state.trick.filter((t) => t.card.suit === null);
+  if (jokers.length > 0) return jokers;
+  const suited = state.trick.filter((t) => t.card.suit === state.ledSuit);
+  const pool = suited.length > 0 ? suited : state.trick;
+  const top = Math.max(...pool.map((t) => t.card.rank));
+  return pool.filter((t) => t.card.rank === top);
+}
+
+function nextSeat(state: GameState, fromId: string): PlayerT | undefined {
+  const idx = state.players.findIndex((p) => p.id === fromId);
+  for (let step = 1; step <= state.players.length; step++) {
+    const p = state.players[(idx + step) % state.players.length];
+    if (p) return p;
+  }
+  return undefined;
+}
+
+function finishGame(state: GameState): void {
+  state.status = "finished";
+  setTurn(state, null);
+  state.forcedCardId = null;
+  const active = activePlayers(state);
+  const max = Math.max(...active.map((p) => p.pile));
+  state.winners = active.filter((p) => p.pile === max).map((p) => p.id);
+  const names = active.filter((p) => state.winners.includes(p.id)).map((p) => p.name).join(" e ");
+  pushEvent(
+    state,
+    "win",
+    state.winners[0] ?? null,
+    state.winners.length > 1
+      ? `Empate no topo! ${names} dividem a coroa com ${max} pontos.`
+      : `${names} é o Rei do Monte com ${max} pontos!`,
+  );
+}
+
+/**
+ * Gatilho anti-infinito: baralho vazio, mais de 2 jogadores na partida e
+ * menos cartas nas mãos do que jogadores — não dá pra fechar outra vaza
+ * completa. Quem ainda tem cartas coloca a mão no próprio monte
+ * (1 ponto por carta) e a partida termina.
+ */
+export function endgameSweepNeeded(state: GameState): boolean {
+  if (state.deck.length > 0) return false;
+  const active = activePlayers(state);
+  if (active.length <= 2) return false;
+  const inHands = active.reduce((sum, p) => sum + p.hand.length, 0);
+  return inHands > 0 && inHands < active.length;
+}
+
+function sweepRemainingHands(state: GameState, reason: string): void {
+  const active = activePlayers(state);
+  const parts: string[] = [];
+  for (const p of active) {
+    if (p.hand.length > 0) {
+      p.pile += p.hand.length;
+      parts.push(`${p.name} +${p.hand.length}`);
+      p.hand = [];
+    }
+  }
+  // Pote pendente sem disputa possível: fica com quem jogou primeiro a
+  // maior carta da última vaza empatada.
+  const pot = potOf(state);
+  if (pot.length > 0) {
+    const recipient =
+      active.find((p) => p.id === state.potLeaderId) ?? active[0];
+    if (recipient) {
+      recipient.pile += pot.length;
+      parts.push(`${recipient.name} fica com o pote acumulado +${pot.length}`);
+      if (state.lastTrick?.tied) {
+        state.lastTrick = { ...state.lastTrick, winnerId: recipient.id, potCards: pot.length };
+      }
+    }
+    state.pot = [];
+    state.potLeaderId = null;
+  }
+  state.trick = [];
+  state.ledSuit = null;
+  state.forcedCardId = null;
+  pushEvent(
+    state,
+    "system",
+    null,
+    parts.length > 0
+      ? `${reason} Cartas restantes viram pontos (1 ponto cada): ${parts.join(", ")}.`
+      : reason,
+  );
+  finishGame(state);
+}
+
+/**
+ * Baralho esgotado e sem o naipe na vez: recolhe as cartas da vaza pro
+ * próprio monte e abre outra vaza com carta de outro naipe (a mão não
+ * tem o naipe antigo, então qualquer carta com naipe serve). Se restarem
+ * cartas de menos pra continuar (anti-infinito), as mãos vão pros montes.
+ */
+export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; error?: string } {
+  const info = legalInfo(state, player);
+  if (!info.canCollect) return { ok: false, error: "Você não pode recolher a vaza agora." };
+  const potCount = potOf(state).length;
+  const taken = state.trick.length + potCount;
+  player.pile += taken;
+  player.tricks += 1;
+  state.lastTrick = {
+    number: state.trickNumber,
+    plays: state.trick,
+    winnerId: player.id,
+    ledSuit: state.ledSuit,
+    tied: false,
+    potCards: taken,
+  };
+  pushEvent(
+    state,
+    "collect",
+    player.id,
+    potCount > 0
+      ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} e o pote acumulado (+${taken} pontos) e abre outra.`
+      : `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} (+${taken} pontos) e abre outra.`,
+  );
+  state.pot = [];
+  state.potLeaderId = null;
+  state.trick = [];
+  state.ledSuit = null;
+  state.forcedCardId = null;
+  state.trickNumber += 1;
+  if (endgameSweepNeeded(state)) {
+    sweepRemainingHands(state, "Sobraram cartas de menos pra fechar outra vaza completa.");
+    return { ok: true };
+  }
+  state.leaderId = player.id;
+  setTurn(state, player.id);
+  return { ok: true };
+}
+
+function resolveTrick(state: GameState): void {
+  const contenders = topContenders(state);
+  const firstTop = contenders[0] as TrickPlay;
+  const potBefore = potOf(state).length;
+  const trickCount = state.trick.length;
+  const tied = contenders.length > 1;
+  // Empate: ninguém leva — a vaza acumula no pote e quem jogou a maior
+  // carta primeiro abre a próxima, podendo trocar o naipe. Vitória:
+  // leva a vaza + todo o pote acumulado.
+  const opener = playerById(state, firstTop.playerId) as PlayerT;
+
+  if (tied) {
+    state.pot = [...potOf(state), ...state.trick];
+    state.potLeaderId = opener.id;
+    state.lastTrick = {
+      number: state.trickNumber,
+      plays: state.trick,
+      winnerId: null,
+      ledSuit: state.ledSuit,
+      tied: true,
+      potCards: state.pot.length,
+    };
+  } else {
+    const total = potBefore + trickCount;
+    opener.pile += total;
+    opener.tricks += 1;
+    state.lastTrick = {
+      number: state.trickNumber,
+      plays: state.trick,
+      winnerId: opener.id,
+      ledSuit: state.ledSuit,
+      tied: false,
+      potCards: total,
+    };
+    state.pot = [];
+    state.potLeaderId = null;
+  }
+  const resolvedNumber = state.trickNumber;
+  state.trick = [];
+  state.ledSuit = null;
+  state.forcedCardId = null;
+  state.trickNumber += 1;
+
+  // Everyone in the match draws 1 card after the trick — tied or not —
+  // starting from whoever opens the next one (spectators only watch).
+  const active = activePlayers(state);
+  let cursor: PlayerT | undefined = opener;
+  for (let i = 0; i < active.length && state.deck.length > 0; i++) {
+    const card = state.deck.pop();
+    if (card && cursor) cursor.hand.push(card);
+    if (cursor) {
+      const idx = active.findIndex((p) => p.id === cursor?.id);
+      cursor = active[(idx + 1) % active.length];
+    }
+  }
+
+  // Opener leads; if their hand is empty (endgame), the lead passes on
+  // to the next player in the match (never a spectator). Bounded: when
+  // every hand is empty the game ends below instead of passing forever.
+  let leader = opener;
+  for (let i = 0; i < active.length && leader.hand.length === 0; i++) {
+    const idx = active.findIndex((p) => p.id === leader.id);
+    const next = active[(idx + 1) % active.length];
+    if (!next || next.id === leader.id) break;
+    leader = next;
+  }
+  const withCards = active.filter((p) => p.hand.length > 0);
+  const willEnd =
+    state.deck.length === 0 && (withCards.length <= 1 || endgameSweepNeeded(state));
+
+  if (tied) {
+    const potTotal = potOf(state).length;
+    pushEvent(
+      state,
+      "tie",
+      opener.id,
+      willEnd
+        ? `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} em jogo).`
+        : leader.id === opener.id
+        ? `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} em jogo). ${opener.name}, que jogou a maior primeiro, abre a próxima e pode trocar o naipe — quem fizer fica com tudo.`
+        : `Empate na maior carta (${cardLabel(firstTop.card)}) na vaza ${resolvedNumber}! Ninguém leva: as cartas acumulam no pote (${potTotal} em jogo). ${opener.name} jogou a maior primeiro, mas está sem cartas — ${leader.name} abre a próxima e pode trocar o naipe.`,
+    );
+  } else if (potBefore > 0) {
+    pushEvent(
+      state,
+      "trick",
+      opener.id,
+      `${opener.name} levou a vaza ${resolvedNumber} e o pote acumulado (+${potBefore + trickCount} pontos: ${potBefore} do empate + ${trickCount} desta vaza).`,
+    );
+  } else {
+    pushEvent(state, "trick", opener.id, `${opener.name} levou a vaza ${resolvedNumber} (+${trickCount} pontos).`);
+  }
+
+  if (state.deck.length === 0 && withCards.length === 0) {
+    // Sem cartas pra disputar o pote, ele fica com quem jogou primeiro
+    // a maior carta empatada (sweep cuida disso); sem pote, só encerra.
+    if (potOf(state).length > 0) {
+      sweepRemainingHands(state, "Acabaram as cartas com o pote ainda em jogo.");
+    } else {
+      finishGame(state);
+    }
+    return;
+  }
+  if (state.deck.length === 0 && withCards.length === 1) {
+    sweepRemainingHands(state, `Só ${withCards[0]?.name} tinha cartas.`);
+    return;
+  }
+  if (endgameSweepNeeded(state)) {
+    sweepRemainingHands(state, "Sobraram cartas de menos pra fechar outra vaza completa.");
+    return;
+  }
+
+  state.leaderId = leader.id;
+  setTurn(state, leader.id);
+}
+
+export function playCard(state: GameState, player: PlayerT, cardId: string): { ok: boolean; error?: string } {
+  const info = legalInfo(state, player);
+  if (!info.playableIds.includes(cardId)) {
+    return { ok: false, error: "Essa carta não pode ser jogada agora." };
+  }
+  const idx = player.hand.findIndex((c) => c.id === cardId);
+  if (idx < 0) return { ok: false, error: "Carta não está na sua mão." };
+  const [card] = player.hand.splice(idx, 1) as [CardT];
+  if (state.ledSuit === null && card.suit !== null) state.ledSuit = card.suit;
+  state.trick.push({ playerId: player.id, card });
+  state.forcedCardId = null;
+  state.lastMoveAt = Date.now();
+  if (card.suit === null) {
+    pushEvent(state, "joker", player.id, `${player.name} jogou um CORINGA!`);
+  } else {
+    pushEvent(state, "play", player.id, `${player.name} jogou ${cardLabel(card)}.`);
+  }
+
+  // Next player who still owes a card in this trick (empty hands sit out).
+  const playedIds = new Set(state.trick.map((t) => t.playerId));
+  const startIdx = state.players.findIndex((p) => p.id === player.id);
+  let next: PlayerT | undefined;
+  for (let step = 1; step <= state.players.length; step++) {
+    const p = state.players[(startIdx + step) % state.players.length];
+    if (p && !p.spectating && !playedIds.has(p.id) && p.hand.length > 0) {
+      next = p;
+      break;
+    }
+  }
+  if (!next) {
+    resolveTrick(state);
+  } else {
+    setTurn(state, next.id);
+  }
+  return { ok: true };
+}
+
+export function cardLabel(card: CardT): string {
+  if (card.suit === null) return "Coringa";
+  const ranks: Record<number, string> = { 11: "J", 12: "Q", 13: "K", 14: "A" };
+  const suits: Record<Suit, string> = { spades: "♠", hearts: "♥", diamonds: "♦", clubs: "♣" };
+  return `${ranks[card.rank] ?? card.rank}${suits[card.suit]}`;
+}
+
+/**
+ * Jogada automática quando o tempo estoura (humano ou robô):
+ * - tem o naipe: joga a MAIOR carta do naipe;
+ * - não tem: compra automaticamente até vir o naipe e joga essa carta;
+ * - abrindo a vaza: maior carta com naipe (coringa só se for o que há);
+ * - baralho esgotado sem o naipe: recolhe a vaza e abre outra.
+ */
+export function autoPlayTurn(state: GameState): boolean {
+  if (state.status !== "playing" || !state.turnId) return false;
+  const player = playerById(state, state.turnId);
+  if (!player || player.hand.length === 0) return false;
+  const byRankDesc = (a: CardT, b: CardT) => b.rank - a.rank;
+  const suited = player.hand.filter((c) => c.suit !== null);
+  const jokers = player.hand.filter((c) => c.suit === null);
+
+  pushEvent(state, "system", player.id, `Tempo esgotado para ${player.name} — jogada automática.`);
+
+  if (state.forcedCardId) return playCard(state, player, state.forcedCardId).ok;
+
+  if (state.trick.length === 0 || state.ledSuit === null) {
+    const card = [...suited].sort(byRankDesc)[0] ?? jokers[0];
+    return card ? playCard(state, player, card.id).ok : false;
+  }
+
+  const suitCards = player.hand.filter((c) => c.suit === state.ledSuit);
+  if (suitCards.length > 0) {
+    const card = [...suitCards].sort(byRankDesc)[0] as CardT;
+    return playCard(state, player, card.id).ok;
+  }
+
+  // Sem o naipe: compra até achar (a carta achada fica forçada e é jogada).
+  if (state.deck.length > 0) {
+    const result = drawUntilSuit(state, player);
+    if (result.ok && result.forced && state.forcedCardId) {
+      return playCard(state, player, state.forcedCardId).ok;
+    }
+  }
+  // Baralho esgotado sem o naipe: recolhe a vaza e abre outra com a
+  // maior carta de outro naipe (coringa só se for o que há).
+  if (legalInfo(state, player).canCollect) {
+    if (!collectTrick(state, player).ok) return false;
+    if (state.status !== "playing") return true; // anti-infinito encerrou
+    const lead = [...player.hand.filter((c) => c.suit !== null)].sort(byRankDesc)[0]
+      ?? player.hand.find((c) => c.suit === null);
+    return lead ? playCard(state, player, lead.id).ok : false;
+  }
+  const fallback = [...suited].sort((a, b) => a.rank - b.rank)[0] ?? jokers[0];
+  return fallback ? playCard(state, player, fallback.id).ok : false;
+}
+
+/** Se o prazo da jogada atual estourou, executa a jogada automática. */
+export function enforceTurnTimeout(state: GameState, now = Date.now()): boolean {
+  if (state.status !== "playing" || !state.turnId) return false;
+  if (state.turnDeadlineAt == null) {
+    // Estado antigo sem prazo: conta a partir da última jogada.
+    state.turnDeadlineAt = (state.lastMoveAt || now) + turnMsOf(state);
+  }
+  if (now < state.turnDeadlineAt) return false;
+  return autoPlayTurn(state);
+}
+
+/**
+ * Robô simples e rápido: decisão imediata, sem cálculo pesado.
+ * - carta forçada: joga;
+ * - abrindo: maior carta com naipe (guarda o coringa);
+ * - sem o naipe: compra (como todo mundo); baralho esgotado: recolhe a vaza;
+ * - com o naipe: menor carta que vence a vaza; se não vence, a menor do naipe.
+ * Empate no topo (ex.: carta forçada igual à maior) acumula no pote pelo
+ * motor, e abrindo após um empate o robô joga a maior carta, de qualquer naipe.
+ */
+export function botStep(state: GameState): boolean {
+  if (state.status !== "playing" || !state.turnId) return false;
+  const bot = playerById(state, state.turnId);
+  if (!bot || !bot.isBot || bot.hand.length === 0) return false;
+  const info = legalInfo(state, bot);
+  const play = (card: CardT | undefined) => (card ? playCard(state, bot, card.id).ok : false);
+  const byRank = (a: CardT, b: CardT) => a.rank - b.rank;
+
+  if (info.forcedCardId) return play(bot.hand.find((c) => c.id === info.forcedCardId));
+  if (info.canCollect) {
+    // Recolhe a vaza; a abertura da próxima vem no tick seguinte,
+    // pra todo mundo ver a recolhida na mesa.
+    return collectTrick(state, bot).ok;
+  }
+  if (info.canDraw) {
+    // Compra até achar o naipe e já joga, tudo num passo só (rápido).
+    const result = drawUntilSuit(state, bot);
+    if (!result.ok) return false;
+    if (result.forced && state.forcedCardId) {
+      return play(bot.hand.find((c) => c.id === state.forcedCardId));
+    }
+    // Baralho esgotado sem o naipe: recolhe a vaza e abre outra no
+    // próximo tick.
+    return collectTrick(state, bot).ok;
+  }
+
+  const playable = bot.hand.filter((c) => info.playableIds.includes(c.id));
+  const suitPlays = playable.filter((c) => c.suit !== null).sort(byRank);
+
+  if (state.trick.length === 0 || state.ledSuit === null) {
+    return play(suitPlays.at(-1) ?? playable[0]);
+  }
+
+  const bestSoFar = Math.max(
+    0,
+    ...state.trick.filter((t) => t.card.suit === state.ledSuit).map((t) => t.card.rank),
+  );
+  const winning = suitPlays.find((c) => c.rank > bestSoFar);
+  return play(winning ?? suitPlays[0] ?? playable[0]);
+}

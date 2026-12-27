@@ -1,0 +1,682 @@
+import { z } from "zod";
+
+// Camada pública (Vercel + Supabase): as mesmas ações do artifact, sem o SDK
+// da plataforma. O estado autoritativo vive no Postgres do Supabase; esta
+// função da Vercel é a única que lê/escreve salas (service_role), então as
+// mãos alheias nunca chegam ao navegador.
+export interface RoomStore {
+  load(code: string): Promise<GameState | null>;
+  insert(state: GameState): Promise<boolean>;
+  save(state: GameState, expectedVersion: number): Promise<boolean>;
+  remove(code: string): Promise<void>;
+}
+export interface Ctx { store: RoomStore; deviceKey: string }
+type ActionDef<R, S> = { description: string; request: z.ZodType<R>; response: z.ZodType<unknown>; handler: (ctx: Ctx, args: R) => Promise<S> };
+function defineAction<R, S>(def: ActionDef<R, S>): ActionDef<R, S> { return def; }
+import {
+  BOT_NAMES,
+  THEMES,
+  botStep,
+  collectTrick,
+  drawUntilSuit,
+  enforceTurnTimeout,
+  legalInfo,
+  newRoom,
+  playCard,
+  playerById,
+  pushEvent,
+  randId,
+  roomCode,
+  startGame,
+  turnMsOf,
+  type GameState,
+  type PlayerT,
+  type ThemeId,
+} from "./game";
+
+const themeSchema = z.enum(["monte", "marmore", "taverna", "neon", "pergaminho"]);
+const nameSchema = z.string().trim().min(1, "Escolha um nome para jogar.").max(20);
+const codeSchema = z.string().trim().min(4).max(8);
+const tokenSchema = z.string().min(1).max(64);
+
+const cardSchema = z.object({
+  id: z.string(),
+  suit: z.enum(["spades", "hearts", "diamonds", "clubs"]).nullable(),
+  rank: z.number(),
+});
+
+const roomViewSchema = z.object({
+  code: z.string(),
+  status: z.enum(["lobby", "playing", "finished"]),
+  hostId: z.string(),
+  maxPlayers: z.number(),
+  decks: z.number(),
+  theme: themeSchema,
+  deckCount: z.number(),
+  trickNumber: z.number(),
+  ledSuit: z.enum(["spades", "hearts", "diamonds", "clubs"]).nullable(),
+  leaderId: z.string().nullable(),
+  turnId: z.string().nullable(),
+  trick: z.array(z.object({ playerId: z.string(), card: cardSchema })),
+  lastTrick: z
+    .object({
+      number: z.number(),
+      winnerId: z.string().nullable(),
+      ledSuit: z.enum(["spades", "hearts", "diamonds", "clubs"]).nullable(),
+      plays: z.array(z.object({ playerId: z.string(), card: cardSchema })),
+      tied: z.boolean(),
+      potCards: z.number(),
+    })
+    .nullable(),
+  potCount: z.number(),
+  potLeaderId: z.string().nullable(),
+  winners: z.array(z.string()),
+  players: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      isBot: z.boolean(),
+      isHost: z.boolean(),
+      handCount: z.number(),
+      spectating: z.boolean(),
+      pile: z.number(),
+      tricks: z.number(),
+    }),
+  ),
+  events: z.array(
+    z.object({
+      id: z.number(),
+      kind: z.string(),
+      playerId: z.string().nullable(),
+      text: z.string(),
+      at: z.number(),
+    }),
+  ),
+  you: z.object({
+    playerId: z.string(),
+    hand: z.array(cardSchema),
+    playableIds: z.array(z.string()),
+    mustDraw: z.boolean(),
+    canDraw: z.boolean(),
+    forcedCardId: z.string().nullable(),
+    canCollect: z.boolean(),
+    isHost: z.boolean(),
+    spectating: z.boolean(),
+  }),
+  version: z.number(),
+  lastMoveAt: z.number(),
+  turnDeadlineAt: z.number().nullable(),
+  turnMs: z.number(),
+  serverNow: z.number(),
+});
+
+type RoomView = z.infer<typeof roomViewSchema>;
+
+function buildView(state: GameState, me: PlayerT): RoomView {
+  const info = legalInfo(state, me);
+  return {
+    code: state.code,
+    status: state.status,
+    hostId: state.hostId,
+    maxPlayers: state.maxPlayers,
+    decks: state.decks,
+    theme: state.theme,
+    deckCount: state.deck.length,
+    trickNumber: state.trickNumber,
+    ledSuit: state.ledSuit,
+    leaderId: state.leaderId,
+    turnId: state.turnId,
+    trick: state.trick,
+    lastTrick: state.lastTrick
+      ? {
+          number: state.lastTrick.number,
+          winnerId: state.lastTrick.winnerId,
+          ledSuit: state.lastTrick.ledSuit,
+          plays: state.lastTrick.plays,
+          tied: state.lastTrick.tied ?? false,
+          potCards: state.lastTrick.potCards ?? state.lastTrick.plays.length,
+        }
+      : null,
+    potCount: state.pot?.length ?? 0,
+    potLeaderId: state.potLeaderId ?? null,
+    winners: state.winners,
+    players: state.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      isBot: p.isBot,
+      isHost: p.id === state.hostId,
+      handCount: p.hand.length,
+      spectating: !!p.spectating,
+      pile: p.pile,
+      tricks: p.tricks,
+    })),
+    events: state.events.slice(-24),
+    you: {
+      playerId: me.id,
+      hand: me.hand,
+      playableIds: info.playableIds,
+      mustDraw: info.mustDraw,
+      canDraw: info.canDraw,
+      forcedCardId: info.forcedCardId,
+      canCollect: info.canCollect,
+      isHost: me.id === state.hostId,
+      spectating: !!me.spectating,
+    },
+    version: state.version,
+    lastMoveAt: state.lastMoveAt,
+    turnDeadlineAt: state.turnDeadlineAt ?? null,
+    turnMs: turnMsOf(state),
+    serverNow: Date.now(),
+  };
+}
+
+async function loadRoom(ctx: Ctx, code: string): Promise<{ state: GameState } | null> {
+  const state = await ctx.store.load(code.toUpperCase());
+  if (!state) return null;
+  if (state.turnDeadlineAt === undefined) {
+    state.turnDeadlineAt =
+      state.status === "playing" && state.turnId ? (state.lastMoveAt || Date.now()) + turnMsOf(state) : null;
+  }
+  return { state };
+}
+
+async function saveRoom(ctx: Ctx, state: GameState): Promise<void> {
+  const expected = state.version;
+  state.version += 1;
+  const ok = await ctx.store.save(state, expected);
+  if (!ok) throw new Error("A mesa mudou ao mesmo tempo. Toque de novo.");
+}
+
+function viewerKey(ctx: Ctx): string {
+  // Identidade pública: id do aparelho guardado no navegador (sem conta).
+  return ctx.deviceKey ? `device:${ctx.deviceKey}` : "";
+}
+
+function requirePlayer(state: GameState, token: string): PlayerT {
+  const me = state.players.find((p) => !p.isBot && p.token !== "" && p.token === token);
+  if (!me) throw new Error("Sua sessão nesta sala expirou. Entre de novo com o código e o mesmo nome.");
+  return me;
+}
+
+function requireHost(state: GameState, token: string): PlayerT {
+  const me = requirePlayer(state, token);
+  if (me.id !== state.hostId) throw new Error("Só quem criou a sala pode fazer isso.");
+  return me;
+}
+
+/** Retry seguro: jogada já aplicada não se repete (compra/jogada idempotente). */
+function alreadyProcessed(state: GameState, actionId: string | undefined): boolean {
+  return !!actionId && (state.processedActionIds ?? []).includes(actionId);
+}
+function markProcessed(state: GameState, actionId: string | undefined): void {
+  if (!actionId) return;
+  state.processedActionIds = [...(state.processedActionIds ?? []), actionId].slice(-40);
+}
+
+function addBotTo(state: GameState): PlayerT {
+  const used = new Set(state.players.map((p) => p.name));
+  const name = BOT_NAMES.find((n) => !used.has(n)) ?? `Robô ${state.players.length}`;
+  const bot: PlayerT = {
+    id: randId(8),
+    name,
+    token: "",
+    viewerKey: "",
+    isBot: true,
+    hand: [],
+    pile: 0,
+    tricks: 0,
+  };
+  state.players.push(bot);
+  pushEvent(state, "join", bot.id, `${name} (robô) sentou à mesa.`);
+  return bot;
+}
+
+const okError = z.object({ ok: z.boolean(), error: z.string().nullable() });
+
+export const Actions = {
+  createRoom: defineAction({
+    description: "Cria uma sala de Rei do Monte com código curto (15s por jogada ou 7s no relâmpago); opcionalmente já completa com robôs e começa (partida rápida).",
+    request: z.object({
+      name: nameSchema,
+      maxPlayers: z.number().int().min(2).max(6).default(4),
+      decks: z.number().int().min(2).max(4).default(2),
+      theme: themeSchema.default("monte"),
+      quickBots: z.number().int().min(0).max(5).default(0),
+      turnSeconds: z.union([z.literal(7), z.literal(15)]).default(15),
+    }),
+    response: z.object({ code: z.string(), token: z.string(), playerId: z.string() }),
+    async handler(ctx, args) {
+      let code = roomCode();
+      for (let tries = 0; tries < 12; tries++) {
+        if (!(await ctx.store.load(code))) break;
+        code = roomCode();
+      }
+      const maxPlayers = Math.max(args.maxPlayers, args.quickBots + 1);
+      const { state, host } = newRoom(code, args.name, maxPlayers, args.decks, args.theme as ThemeId, args.turnSeconds * 1000);
+      host.viewerKey = viewerKey(ctx);
+      for (let i = 0; i < args.quickBots; i++) addBotTo(state);
+      if (args.quickBots > 0) startGame(state);
+      if (!(await ctx.store.insert(state))) throw new Error("Não consegui criar a sala agora. Toque de novo.");
+      return { code, token: host.token, playerId: host.id };
+    },
+  }),
+
+  joinRoom: defineAction({
+    description: "Entra numa sala pelo código; no meio da partida entra como espectador e joga na próxima. A mesma conta recupera o lugar.",
+    request: z.object({ code: codeSchema, name: nameSchema }),
+    response: z.object({
+      code: z.string(),
+      token: z.string(),
+      playerId: z.string(),
+      rejoined: z.boolean(),
+      spectating: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) throw new Error("Sala não encontrada. Confira o código.");
+      const { state } = loaded;
+      const existing = state.players.find(
+        (p) => !p.isBot && p.name.toLowerCase() === args.name.toLowerCase(),
+      );
+      if (existing) {
+        // Reconnection only for the verified identity bound to the seat —
+        // knowing the code and a name is never enough to take someone's place.
+        const key = viewerKey(ctx);
+        if (!key || existing.viewerKey !== key) {
+          throw new Error("Esse nome já está na mesa. Se é você, volte pela mesma conta/aparelho onde entrou — ou escolha outro nome.");
+        }
+        existing.token = randId(24);
+        pushEvent(state, "join", existing.id, `${existing.name} voltou à mesa.`);
+        await saveRoom(ctx, state);
+        return { code: state.code, token: existing.token, playerId: existing.id, rejoined: true, spectating: !!existing.spectating };
+      }
+      const spectating = state.status !== "lobby";
+      if (spectating && state.players.length >= 6) {
+        throw new Error("A mesa já tem 6 pessoas. Peça uma nova sala.");
+      }
+      if (!spectating && state.players.length >= state.maxPlayers) throw new Error("A sala está cheia.");
+      const player: PlayerT = {
+        id: randId(8),
+        name: args.name,
+        token: randId(24),
+        viewerKey: viewerKey(ctx),
+        isBot: false,
+        hand: [],
+        spectating,
+        pile: 0,
+        tricks: 0,
+      };
+      state.players.push(player);
+      if (spectating) {
+        // Lugar garantido na próxima partida/revanche.
+        state.maxPlayers = Math.max(state.maxPlayers, state.players.length);
+        pushEvent(state, "join", player.id, `${player.name} entrou assistindo e joga na próxima partida.`);
+      } else {
+        pushEvent(state, "join", player.id, `${player.name} entrou na sala.`);
+      }
+      await saveRoom(ctx, state);
+      return { code: state.code, token: player.token, playerId: player.id, rejoined: false, spectating };
+    },
+  }),
+
+  getRoom: defineAction({
+    description: "Estado da sala para este jogador: mesa pública + a própria mão (mãos alheias nunca são enviadas).",
+    request: z.object({ code: codeSchema, token: tokenSchema }),
+    response: z.object({ room: roomViewSchema }),
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) throw new Error("Sala não encontrada.");
+      const me = requirePlayer(loaded.state, args.token);
+      // Prazo estourado vale mesmo se ninguém chamou o tick.
+      if (enforceTurnTimeout(loaded.state)) await saveRoom(ctx, loaded.state);
+      return { room: buildView(loaded.state, me) };
+    },
+  }),
+
+  configureRoom: defineAction({
+    description: "Host ajusta jogadores, baralhos (no lobby) e o estilo pop do jogo (a qualquer momento).",
+    request: z.object({
+      code: codeSchema,
+      token: tokenSchema,
+      maxPlayers: z.number().int().min(2).max(6).optional(),
+      decks: z.number().int().min(2).max(4).optional(),
+      theme: themeSchema.optional(),
+      turnSeconds: z.union([z.literal(7), z.literal(15)]).optional(),
+    }),
+    response: okError,
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada." };
+      const { state } = loaded;
+      try {
+        requireHost(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sem permissão." };
+      }
+      if (args.theme && THEMES.includes(args.theme as ThemeId)) state.theme = args.theme as ThemeId;
+      if (state.status === "lobby") {
+        if (args.maxPlayers) state.maxPlayers = Math.max(args.maxPlayers, state.players.length);
+        if (args.decks) state.decks = args.decks;
+        if (args.turnSeconds) state.turnMs = args.turnSeconds * 1000;
+      }
+      await saveRoom(ctx, state);
+      return { ok: true, error: null };
+    },
+  }),
+
+  addBot: defineAction({
+    description: "Host adiciona um robô à mesa no lobby.",
+    request: z.object({ code: codeSchema, token: tokenSchema }),
+    response: okError,
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada." };
+      const { state } = loaded;
+      try {
+        requireHost(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sem permissão." };
+      }
+      if (state.status !== "lobby") return { ok: false, error: "Só dá pra adicionar robô no lobby." };
+      if (state.players.length >= state.maxPlayers) return { ok: false, error: "A mesa está cheia." };
+      addBotTo(state);
+      await saveRoom(ctx, state);
+      return { ok: true, error: null };
+    },
+  }),
+
+  removePlayer: defineAction({
+    description: "Host remove um jogador ou robô no lobby.",
+    request: z.object({ code: codeSchema, token: tokenSchema, playerId: z.string() }),
+    response: okError,
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada." };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requireHost(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sem permissão." };
+      }
+      if (state.status !== "lobby") return { ok: false, error: "Só no lobby." };
+      if (args.playerId === me.id) return { ok: false, error: "Você não pode se remover." };
+      const target = playerById(state, args.playerId);
+      if (!target) return { ok: false, error: "Jogador não encontrado." };
+      state.players = state.players.filter((p) => p.id !== args.playerId);
+      pushEvent(state, "leave", null, `${target.name} saiu da mesa.`);
+      await saveRoom(ctx, state);
+      return { ok: true, error: null };
+    },
+  }),
+
+  startGame: defineAction({
+    description: "Inicia a partida (host no lobby; ao fim, qualquer jogador pede revanche de um toque na mesma sala).",
+    request: z.object({ code: codeSchema, token: tokenSchema }),
+    response: okError,
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada." };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requirePlayer(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sessão inválida." };
+      }
+      if (state.status === "playing") return { ok: false, error: "A partida já está rolando." };
+      // No lobby só o host começa; revanche (partida encerrada) é de um
+      // toque pra qualquer jogador, mantendo sala, jogadores e ritmo.
+      if (state.status === "lobby" && me.id !== state.hostId) {
+        return { ok: false, error: "Só quem criou a sala pode começar." };
+      }
+      if (state.players.length < 2) return { ok: false, error: "Precisa de pelo menos 2 jogadores (adicione um robô!)." };
+      startGame(state);
+      await saveRoom(ctx, state);
+      return { ok: true, error: null };
+    },
+  }),
+
+  playCard: defineAction({
+    description: "Joga uma carta da própria mão na hora (o relógio é só limite); retry com o mesmo actionId não duplica.",
+    request: z.object({ code: codeSchema, token: tokenSchema, cardId: z.string(), actionId: z.string().max(64).optional() }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), room: roomViewSchema.nullable() }),
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada.", room: null };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requirePlayer(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sessão inválida.", room: null };
+      }
+      if (alreadyProcessed(state, args.actionId)) {
+        return { ok: true, error: null, room: buildView(state, me) };
+      }
+      if (enforceTurnTimeout(state)) {
+        await saveRoom(ctx, state);
+        return { ok: false, error: "Tempo esgotado: a jogada foi automática.", room: buildView(state, me) };
+      }
+      const result = playCard(state, me, args.cardId);
+      if (!result.ok) return { ok: false, error: result.error ?? "Jogada inválida.", room: buildView(state, me) };
+      markProcessed(state, args.actionId);
+      await saveRoom(ctx, state);
+      return { ok: true, error: null, room: buildView(state, me) };
+    },
+  }),
+
+  drawCard: defineAction({
+    description: "Compra de uma vez até achar o naipe (imediato na sua vez); a carta do naipe fica forçada. Se o baralho esgotar sem o naipe, recolha a vaza. Retry seguro.",
+    request: z.object({ code: codeSchema, token: tokenSchema, actionId: z.string().max(64).optional() }),
+    response: z.object({
+      ok: z.boolean(),
+      error: z.string().nullable(),
+      drawn: cardSchema.nullable(),
+      forced: z.boolean(),
+      drawnCount: z.number(),
+      room: roomViewSchema.nullable(),
+    }),
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada.", drawn: null, forced: false, drawnCount: 0, room: null };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requirePlayer(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sessão inválida.", drawn: null, forced: false, drawnCount: 0, room: null };
+      }
+      if (alreadyProcessed(state, args.actionId)) {
+        const view = buildView(state, me);
+        const forcedCard = view.you.forcedCardId
+          ? (me.hand.find((c) => c.id === view.you.forcedCardId) ?? null)
+          : null;
+        return { ok: true, error: null, drawn: forcedCard, forced: !!forcedCard, drawnCount: 0, room: view };
+      }
+      if (enforceTurnTimeout(state)) {
+        await saveRoom(ctx, state);
+        return { ok: false, error: "Tempo esgotado: a jogada foi automática.", drawn: null, forced: false, drawnCount: 0, room: buildView(state, me) };
+      }
+      const result = drawUntilSuit(state, me);
+      if (!result.ok) return { ok: false, error: result.error ?? "Não pode comprar.", drawn: null, forced: false, drawnCount: 0, room: buildView(state, me) };
+      markProcessed(state, args.actionId);
+      await saveRoom(ctx, state);
+      return {
+        ok: true,
+        error: null,
+        drawn: result.drawn ?? null,
+        forced: result.forced ?? false,
+        drawnCount: result.drawnCount ?? 0,
+        room: buildView(state, me),
+      };
+    },
+  }),
+
+  collectTrick: defineAction({
+    description: "Baralho esgotado e sem o naipe na vez: recolhe as cartas da vaza (e o pote acumulado de empates, se houver) somando 1 ponto por carta e abre outra com outro naipe.",
+    request: z.object({ code: codeSchema, token: tokenSchema, actionId: z.string().max(64).optional() }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), room: roomViewSchema.nullable() }),
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada.", room: null };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requirePlayer(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sessão inválida.", room: null };
+      }
+      if (alreadyProcessed(state, args.actionId)) {
+        return { ok: true, error: null, room: buildView(state, me) };
+      }
+      if (enforceTurnTimeout(state)) {
+        await saveRoom(ctx, state);
+        return { ok: false, error: "Tempo esgotado: a jogada foi automática.", room: buildView(state, me) };
+      }
+      const result = collectTrick(state, me);
+      if (!result.ok) return { ok: false, error: result.error ?? "Não pode recolher agora.", room: buildView(state, me) };
+      markProcessed(state, args.actionId);
+      await saveRoom(ctx, state);
+      return { ok: true, error: null, room: buildView(state, me) };
+    },
+  }),
+
+  tick: defineAction({
+    description: "Avança o jogo: robô joga na hora na vez dele (compra e joga num passo); prazo estourado dispara a jogada automática.",
+    request: z.object({ code: codeSchema, token: tokenSchema }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), room: roomViewSchema.nullable() }),
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada.", room: null };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requirePlayer(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sessão inválida.", room: null };
+      }
+      if (state.status !== "playing") return { ok: true, error: null, room: buildView(state, me) };
+      if (enforceTurnTimeout(state)) {
+        await saveRoom(ctx, state);
+        return { ok: true, error: null, room: buildView(state, me) };
+      }
+      const turn = playerById(state, state.turnId);
+      if (!turn?.isBot) return { ok: true, error: null, room: buildView(state, me) };
+      // Trava curta contra ticks simultâneos de vários aparelhos.
+      if (Date.now() - state.lastMoveAt < 120) return { ok: true, error: null, room: buildView(state, me) };
+      if (botStep(state)) await saveRoom(ctx, state);
+      return { ok: true, error: null, room: buildView(state, me) };
+    },
+  }),
+
+  convertToBot: defineAction({
+    description: "Host transforma um jogador travado em robô para a partida continuar.",
+    request: z.object({ code: codeSchema, token: tokenSchema, playerId: z.string() }),
+    response: okError,
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada." };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requireHost(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sem permissão." };
+      }
+      const target = playerById(state, args.playerId);
+      if (!target || target.isBot || target.spectating) return { ok: false, error: "Jogador não encontrado." };
+      if (target.id === me.id) return { ok: false, error: "Você não pode virar robô." };
+      target.isBot = true;
+      target.token = "";
+      state.lastMoveAt = Date.now() - 1000;
+      pushEvent(state, "system", target.id, `${target.name} virou robô e segue jogando.`);
+      await saveRoom(ctx, state);
+      return { ok: true, error: null };
+    },
+  }),
+
+  leaveRoom: defineAction({
+    description: "Sai da sala; durante a partida o lugar vira robô para não travar o jogo.",
+    request: z.object({ code: codeSchema, token: tokenSchema }),
+    response: okError,
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: true, error: null };
+      const { state } = loaded;
+      let me: PlayerT;
+      try {
+        me = requirePlayer(state, args.token);
+      } catch {
+        return { ok: true, error: null };
+      }
+      if (me.spectating) {
+        state.players = state.players.filter((p) => p.id !== me.id);
+        pushEvent(state, "leave", null, `${me.name} parou de assistir.`);
+        await saveRoom(ctx, state);
+        return { ok: true, error: null };
+      }
+      if (state.status === "playing") {
+        me.isBot = true;
+        me.token = "";
+        state.lastMoveAt = Date.now() - 1000;
+        pushEvent(state, "leave", me.id, `${me.name} saiu — um robô assumiu o lugar.`);
+        if (state.hostId === me.id) {
+          const nextHuman = state.players.find((p) => !p.isBot);
+          if (nextHuman) state.hostId = nextHuman.id;
+        }
+        await saveRoom(ctx, state);
+        return { ok: true, error: null };
+      }
+      state.players = state.players.filter((p) => p.id !== me.id);
+      pushEvent(state, "leave", null, `${me.name} saiu da sala.`);
+      if (state.hostId === me.id) {
+        const nextHuman = state.players.find((p) => !p.isBot);
+        if (nextHuman) state.hostId = nextHuman.id;
+      }
+      if (state.players.every((p) => p.isBot)) {
+        await ctx.store.remove(state.code);
+        return { ok: true, error: null };
+      }
+      await saveRoom(ctx, state);
+      return { ok: true, error: null };
+    },
+  }),
+
+  backToLobby: defineAction({
+    description: "Host volta a sala para o lobby (revanche com nova configuração).",
+    request: z.object({ code: codeSchema, token: tokenSchema }),
+    response: okError,
+    async handler(ctx, args) {
+      const loaded = await loadRoom(ctx, args.code);
+      if (!loaded) return { ok: false, error: "Sala não encontrada." };
+      const { state } = loaded;
+      try {
+        requireHost(state, args.token);
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : "Sem permissão." };
+      }
+      state.status = "lobby";
+      state.deck = [];
+      state.trick = [];
+      state.pot = [];
+      state.potLeaderId = null;
+      state.lastTrick = null;
+      state.ledSuit = null;
+      state.turnId = null;
+      state.leaderId = null;
+      state.forcedCardId = null;
+      state.turnDeadlineAt = null;
+      state.winners = [];
+      for (const p of state.players) {
+        p.hand = [];
+        p.pile = 0;
+        p.tricks = 0;
+        p.spectating = false;
+      }
+      pushEvent(state, "system", null, "De volta ao lobby. Ajustem a mesa e joguem de novo!");
+      await saveRoom(ctx, state);
+      return { ok: true, error: null };
+    },
+  }),
+};
