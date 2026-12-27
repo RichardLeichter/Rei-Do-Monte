@@ -16,11 +16,11 @@ if (!rootEl) {
 // Last line of defense: a render crash shows a retry screen, never a
 // black page.
 class BootBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
+  override state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
-  render() {
+  override render() {
     if (!this.state.failed) return this.props.children;
     return (
       <div

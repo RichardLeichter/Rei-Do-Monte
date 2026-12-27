@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import {
@@ -9,7 +9,8 @@ import {
   SizedCard,
   SUIT_GLYPH,
   SUIT_NAME,
-  cardName
+  cardName,
+  type CardData
 } from "./Card";
 import { setSoundEnabled, sfx, soundEnabled } from "./sound";
 import { storageGet, storageRemove, storageSet } from "./storage";
@@ -74,6 +75,14 @@ async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
 
 function newActionId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function reducedMotion(): boolean {
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
 }
 
 export function App() {
@@ -327,8 +336,14 @@ export function App() {
     if (next) sfx.click();
   };
 
+  // Na mesa o jogo é preso à tela: nada de rolagem vazia embaixo.
+  const inGame = !!session && !!room && room.status !== "lobby";
   return (
-    <div data-theme={effectiveTheme} className="pop-page min-h-screen">
+    <div
+      data-theme={effectiveTheme}
+      className={inGame ? "pop-page overflow-hidden" : "pop-page min-h-screen"}
+      style={inGame ? { height: "100dvh", overscrollBehavior: "none" } : undefined}
+    >
       <div aria-hidden style={{ height: "env(safe-area-inset-top)", background: "var(--page)" }} />
       {!session && (
         <Home
@@ -1073,12 +1088,15 @@ function Lobby(props: {
 
 const AVATAR_COLORS = ["#1296e0", "#ff6fa5", "#ffd21f", "#22b573", "#ff8a3d", "#7c5cff"];
 
+function avatarColor(player: Player): string {
+  if (player.isBot) return "#3a4152";
+  let h = 0;
+  for (const ch of player.name) h = (h * 31 + ch.charCodeAt(0)) % AVATAR_COLORS.length;
+  return AVATAR_COLORS[h] ?? "#1296e0";
+}
+
 function Avatar({ player, size }: { player: Player; size: number }) {
-  const color = useMemo(() => {
-    let h = 0;
-    for (const ch of player.name) h = (h * 31 + ch.charCodeAt(0)) % AVATAR_COLORS.length;
-    return AVATAR_COLORS[h] ?? "#1296e0";
-  }, [player.name]);
+  const color = useMemo(() => avatarColor(player), [player]);
   return (
     <span
       aria-hidden
@@ -1126,6 +1144,9 @@ function Table(props: {
   const myTurn = room.turnId === room.you.playerId && room.status === "playing";
   const playableJoker = room.you.hand.find((c) => c.suit === null && room.you.playableIds.includes(c.id));
   const maxPile = Math.max(0, ...room.players.map((p) => p.pile));
+  // Coroa viva: quem está sozinho no topo dos pontos tinge a mesa de leve.
+  const leaders = room.players.filter((p) => !p.spectating && maxPile > 0 && p.pile === maxPile);
+  const soleLeader = leaders.length === 1 ? leaders[0] : undefined;
 
   const suitOrder: Record<string, number> = { spades: 0, hearts: 1, diamonds: 2, clubs: 3 };
   const hand = [...room.you.hand].sort((a, b) => {
@@ -1173,9 +1194,131 @@ function Table(props: {
   const lastTrickWinnerAny = room.lastTrick
     ? room.players.find((x) => x.id === room.lastTrick?.winnerId)
     : undefined;
+  // Pote grande: empate acumulando chama atenção com o total em jogo.
+  const bigPot = potCount >= Math.max(8, room.players.filter((p) => !p.spectating).length * 2);
+
+  /* ---- Animação da vaza indo até o ganhador (ou pro pote, no empate) ---- */
+  const rootRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const trickCardEls = useRef(new Map<string, HTMLElement>());
+  const trickRects = useRef(new Map<string, { x: number; y: number; w: number }>());
+  // Guarda onde cada carta da vaza está na tela, pra voar dali quando resolver.
+  useLayoutEffect(() => {
+    for (const [id, el] of trickCardEls.current) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0) trickRects.current.set(id, { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width });
+    }
+  });
+  interface FlyCard {
+    key: string;
+    card: CardData | null; // null = verso (carta do pote acumulado)
+    fromX: number;
+    fromY: number;
+    fromW: number;
+    toX: number;
+    toY: number;
+    delay: number;
+    tilt: number;
+  }
+  const [trickFly, setTrickFly] = useState<{ cards: FlyCard[]; label: { x: number; y: number; text: string } | null; winnerId: string | null } | null>(null);
+  const [flyActive, setFlyActive] = useState(false);
+  const seenTrickKey = useRef<string | null>(null);
+  const lastTrickKey = room.lastTrick
+    ? `${room.lastTrick.number}|${room.lastTrick.winnerId ?? ""}|${room.lastTrick.tied ? 1 : 0}|${room.lastTrick.plays.map((p) => p.card.id).join(",")}`
+    : "";
+  useEffect(() => {
+    if (seenTrickKey.current === null) {
+      seenTrickKey.current = lastTrickKey;
+      return;
+    }
+    if (!lastTrickKey || lastTrickKey === seenTrickKey.current) return;
+    seenTrickKey.current = lastTrickKey;
+    const lt = room.lastTrick;
+    if (!lt || reducedMotion()) return;
+    const tableRect = tableRef.current?.getBoundingClientRect();
+    const targetEl = lt.winnerId
+      ? rootRef.current?.querySelector<HTMLElement>(`[data-seat="${lt.winnerId}"]`)
+      : rootRef.current?.querySelector<HTMLElement>("[data-pot]");
+    const tRect = targetEl?.getBoundingClientRect();
+    const to = tRect
+      ? { x: tRect.left + tRect.width / 2, y: tRect.top + tRect.height / 2 }
+      : tableRect
+        ? { x: tableRect.right - 44, y: tableRect.top + 52 }
+        : { x: window.innerWidth / 2, y: 120 };
+    const slotFallback = (i: number, total: number) => {
+      if (!tableRect) return { x: window.innerWidth / 2, y: window.innerHeight / 2, w: 72 };
+      const w = total >= 5 ? 54 : total >= 4 ? 62 : 72;
+      const rowW = total * w + (total - 1) * 8;
+      return {
+        x: tableRect.left + (tableRect.width - rowW) / 2 + i * (w + 8) + w / 2,
+        y: tableRect.top + tableRect.height / 2 - 8,
+        w,
+      };
+    };
+    const cards: FlyCard[] = lt.plays.map((play, i) => {
+      const from = trickRects.current.get(play.card.id) ?? slotFallback(i, lt.plays.length);
+      return {
+        key: play.card.id,
+        card: play.card,
+        fromX: from.x,
+        fromY: from.y,
+        fromW: from.w,
+        toX: to.x,
+        toY: to.y,
+        delay: i * 45,
+        tilt: (i % 2 === 0 ? -1 : 1) * (6 + i * 2),
+      };
+    });
+    // Cartas do pote acumulado voam junto, como versos saindo da pilha do pote.
+    const extra = Math.max(0, lt.potCards - lt.plays.length);
+    for (let i = 0; i < Math.min(extra, 8); i++) {
+      cards.push({
+        key: `pot-${i}`,
+        card: null,
+        fromX: tableRect ? tableRect.right - 44 : to.x,
+        fromY: tableRect ? tableRect.top + 52 : to.y,
+        fromW: 48,
+        toX: to.x,
+        toY: to.y,
+        delay: lt.plays.length * 45 + i * 35,
+        tilt: (i % 2 === 0 ? 1 : -1) * 9,
+      });
+    }
+    setTrickFly({
+      cards,
+      label: lt.winnerId ? { x: to.x, y: to.y - 6, text: `+${lt.potCards} pts` } : null,
+      winnerId: lt.winnerId,
+    });
+    setFlyActive(false);
+    sfx.collect();
+    const raf = requestAnimationFrame(() => requestAnimationFrame(() => setFlyActive(true)));
+    const t = window.setTimeout(() => {
+      setTrickFly(null);
+      setFlyActive(false);
+    }, 1000);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastTrickKey]);
+
+  // Fim de partida espera a última vaza chegar no vencedor antes do placar.
+  const [finishedShown, setFinishedShown] = useState(false);
+  useEffect(() => {
+    if (room.status !== "finished") {
+      setFinishedShown(false);
+      return;
+    }
+    const t = window.setTimeout(() => setFinishedShown(true), reducedMotion() ? 0 : 780);
+    return () => window.clearTimeout(t);
+  }, [room.status]);
+
+  // Arraste da mão: mesa destaca como alvo enquanto a carta está no ar.
+  const [dragState, setDragState] = useState<{ active: boolean; over: boolean }>({ active: false, over: false });
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col px-2 pb-safe sm:px-4" style={{ height: "100dvh" }}>
+    <div ref={rootRef} className="mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-2 pb-safe sm:px-4">
       {/* topo */}
       <header className="flex items-center gap-1.5 pb-1 pt-2.5">
         <span className="comic-chip font-display flex h-9 items-center rounded-full px-3 text-sm tracking-widest">{room.code}</span>
@@ -1212,6 +1355,7 @@ function Table(props: {
             remainingS={remainingS}
             timePct={timePct}
             urgent={urgent}
+            receiving={trickFly?.winnerId === p.id}
           />
         ))}
         {me && (
@@ -1222,12 +1366,66 @@ function Table(props: {
             remainingS={remainingS}
             timePct={timePct}
             urgent={urgent}
+            receiving={trickFly?.winnerId === me.id}
           />
         )}
       </div>
 
       {/* mesa */}
-      <div className="table-felt relative mx-1 flex-1 overflow-hidden rounded-[1.6rem]" style={{ minHeight: 190 }}>
+      <div
+        ref={tableRef}
+        className="table-felt relative mx-1 min-h-0 flex-1 overflow-hidden rounded-[1.6rem]"
+        style={{
+          minHeight: 150,
+          boxShadow: dragState.active
+            ? dragState.over
+              ? "0 0 0 4px var(--accent), 3px 3px 0 rgba(10,10,10,0.8), inset 0 0 0 3px var(--accent)"
+              : "0 0 0 3px rgba(255,255,255,0.65), 3px 3px 0 rgba(10,10,10,0.8), inset 0 0 0 2px rgba(255,255,255,0.3)"
+            : undefined,
+          transition: "box-shadow 0.15s ease",
+        }}
+      >
+        {/* coroa viva: a mesa ganha um tom sutil da cor de quem lidera */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: soleLeader
+              ? `radial-gradient(ellipse 90% 65% at 50% 0%, ${avatarColor(soleLeader)}40 0%, transparent 70%)`
+              : "transparent",
+            transition: "background 0.8s ease",
+          }}
+        />
+        {dragState.active && (
+          <span
+            role="status"
+            className="anim-drop-hint font-display absolute left-1/2 top-2.5 z-20 whitespace-nowrap rounded-full px-3.5 py-1 text-sm uppercase tracking-wide"
+            style={{
+              background: dragState.over ? "var(--accent)" : "#ffffff",
+              color: "#141414",
+              border: "2.5px solid var(--ink-line)",
+              boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
+            }}
+          >
+            {dragState.over ? "Solte para jogar!" : "Arraste até a mesa"}
+          </span>
+        )}
+        {room.status === "playing" && bigPot && !dragState.active && (
+          <span
+            role="alert"
+            aria-label={`Pote grande: ${potCount} cartas em jogo no empate acumulado. Quem levar a próxima vaza fica com tudo.`}
+            className="anim-pot-alert font-display absolute left-1/2 top-2.5 z-20 whitespace-nowrap rounded-full px-3.5 py-1 text-sm uppercase tracking-wide"
+            style={{
+              background: "var(--accent2)",
+              color: "#ffffff",
+              border: "2.5px solid var(--ink-line)",
+              boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
+              transform: "translateX(-50%)",
+            }}
+          >
+            Pote grande · {potCount} cartas em jogo!
+          </span>
+        )}
         {/* baralho de compra */}
         <div className="absolute left-3 top-3 flex flex-col items-center gap-1.5 sm:left-5 sm:top-5">
           <button
@@ -1296,6 +1494,10 @@ function Table(props: {
                 return (
                   <figure key={play.card.id} className="anim-card-in flex flex-col items-center gap-1" style={{ width: w }}>
                     <div
+                      ref={(el) => {
+                        if (el) trickCardEls.current.set(play.card.id, el);
+                        else trickCardEls.current.delete(play.card.id);
+                      }}
                       className={winning ? "anim-winning" : undefined}
                       style={{
                         width: w,
@@ -1331,6 +1533,7 @@ function Table(props: {
         {/* pote acumulado do empate: pilha de cartas + quantas estão em jogo */}
         {room.status === "playing" && potCount > 0 && (
           <div
+            data-pot=""
             role="status"
             aria-label={`Pote acumulado do empate: ${potCount} cartas em jogo. Quem levar a próxima vaza fica com todas.`}
             className="absolute right-3 top-3 z-10 flex flex-col items-center gap-1.5 sm:right-5 sm:top-5"
@@ -1395,8 +1598,8 @@ function Table(props: {
         <span className="comic-chip inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
           <strong>{me?.pile ?? 0} pontos</strong>
           {me && maxPile > 0 && me.pile === maxPile && (
-            <span role="img" aria-label="Você lidera nos pontos" className="inline-flex">
-              <CrownMark size={14} />
+            <span role="img" aria-label="Você lidera nos pontos" className="anim-crown-live">
+              <CrownMark size={16} />
             </span>
           )}
         </span>
@@ -1451,7 +1654,7 @@ function Table(props: {
         </p>
       )}
 
-      {/* mão com scrub: passar o dedo/mouse eleva a carta sob o dedo */}
+      {/* mão com scrub + arraste: passar o dedo eleva, arrastar pra mesa joga */}
       <Hand
         spectating={room.you.spectating}
         hand={hand}
@@ -1461,22 +1664,86 @@ function Table(props: {
         lastDrawnId={props.lastDrawnId}
         playing={room.status === "playing"}
         onPlay={props.onPlay}
+        tableRef={tableRef}
+        trickCount={room.trick.length}
+        onDragChange={(active, over) =>
+          setDragState((prev) => (prev.active === active && prev.over === over ? prev : { active, over }))
+        }
       />
 
-      {room.status === "finished" && (
+      {room.status === "finished" && finishedShown && (
         <FinishedPanel room={room} onRematch={props.onRematch} onLobby={props.onLobby} onLeave={props.onLeave} />
+      )}
+
+      {/* cartas da vaza voando até o ganhador (ou pro pote, no empate) */}
+      {trickFly && (
+        <div aria-hidden className="pointer-events-none fixed inset-0 z-[65]">
+          {trickFly.cards.map((c) => (
+            <div
+              key={c.key}
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: c.fromW,
+                lineHeight: 0,
+                filter: "drop-shadow(0 6px 8px rgba(10,10,10,0.35))",
+                transform: flyActive
+                  ? `translate(${c.toX - c.fromW / 2}px, ${c.toY - (c.fromW * 1.4) / 2}px) rotate(${c.tilt}deg) scale(0.3)`
+                  : `translate(${c.fromX - c.fromW / 2}px, ${c.fromY - (c.fromW * 1.4) / 2}px) rotate(0deg) scale(1)`,
+                opacity: flyActive ? 0.92 : 1,
+                transition: `transform 0.55s cubic-bezier(0.3, 0.7, 0.3, 1) ${c.delay}ms, opacity 0.55s ease ${c.delay}ms`,
+              }}
+            >
+              <SizedCard width={c.fromW}>{c.card ? <CardFace card={c.card} /> : <CardBack />}</SizedCard>
+            </div>
+          ))}
+          {trickFly.label && (
+            <span
+              className="anim-pts-rise font-display absolute whitespace-nowrap rounded-full px-2.5 py-0.5 text-sm"
+              style={{
+                left: trickFly.label.x,
+                top: trickFly.label.y,
+                background: "var(--accent)",
+                color: "#141414",
+                border: "2.5px solid var(--ink-line)",
+                boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
+              }}
+            >
+              {trickFly.label.text}
+            </span>
+          )}
+        </div>
       )}
     </div>
   );
 }
 
-/* ---------------- Mão com scrub ----------------
-   Passar o dedo (arrastando) ou o mouse por cima da mão eleva e amplia
-   a carta sob o dedo, afastando as vizinhas, pra ver melhor quando a
-   mão está cheia. Soltar volta ao normal e NÃO joga; toque/clique
-   curto continua jogando a carta pelas regras. */
+/* ---------------- Mão: scrub + arraste ----------------
+   - Passar o dedo/mouse de lado (scrub) eleva e amplia a carta sob o dedo
+     pra ver melhor; soltar não joga.
+   - Arrastar pra cima/mesa (dedo ou mouse) pega a carta jogável: ela segue
+     o dedo com leve inclinação, a mesa destaca como alvo e soltar na mesa
+     joga com a carta voando até o lugar dela na vaza. Soltar fora devolve
+     a carta pra mão.
+   - Toque/clique curto continua jogando, com o mesmo voo até a mesa.
+   A mão já chega organizada: agrupada por naipe, ordenada por valor,
+   coringas no fim. Na sua vez, as jogáveis ficam acesas e o resto apaga. */
 
 type HandCard = Room["you"]["hand"][number];
+
+interface DragVisual {
+  card: HandCard;
+  x: number;
+  y: number;
+  w: number;
+  tilt: number;
+  over: boolean;
+  phase: "drag" | "fly" | "return";
+  tx: number;
+  ty: number;
+  tw: number;
+}
 
 function Hand(props: {
   spectating?: boolean;
@@ -1487,14 +1754,39 @@ function Hand(props: {
   lastDrawnId: string | null;
   playing: boolean;
   onPlay: (id: string) => void;
+  tableRef: React.RefObject<HTMLDivElement | null>;
+  trickCount: number;
+  onDragChange: (active: boolean, over: boolean) => void;
 }) {
   const { hand } = props;
   const n = hand.length;
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapW, setWrapW] = useState(360);
   const [focus, setFocus] = useState<number | null>(null);
-  const scrub = useRef<{ id: number; startX: number; startY: number; moved: boolean; type: string } | null>(null);
-  const suppressClick = useRef(false);
+  const [drag, setDrag] = useState<DragVisual | null>(null);
+  const dragRef = useRef<DragVisual | null>(null);
+  const gesture = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    startIdx: number;
+    startAt: number;
+    type: string;
+    mode: "pending" | "scrub" | "drag";
+    cardId: string | null;
+    origin: { x: number; y: number; w: number } | null;
+    travel: number;
+    lastX: number;
+    lastY: number;
+  } | null>(null);
+  const timers = useRef<number[]>([]);
+
+  const setDragBoth = (d: DragVisual | null) => {
+    dragRef.current = d;
+    setDrag(d);
+    props.onDragChange(!!d && d.phase === "drag", !!d && d.phase === "drag" && d.over);
+  };
+  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -1506,11 +1798,30 @@ function Hand(props: {
     return () => ro.disconnect();
   }, []);
 
-  // Mão mudou (jogou/comprou): nenhum destaque pendurado.
+  // Cartas novas na mão (compradas) entram virando: verso -> frente.
+  const [flipping, setFlipping] = useState<Set<string>>(new Set());
+  const prevIds = useRef<Set<string> | null>(null);
   const handKey = hand.map((c) => c.id).join(",");
   useEffect(() => {
+    const ids = new Set(hand.map((c) => c.id));
+    if (prevIds.current === null) {
+      prevIds.current = ids;
+      return;
+    }
+    const added = hand.filter((c) => !prevIds.current?.has(c.id)).map((c) => c.id);
+    prevIds.current = ids;
+    if (added.length > 0 && !reducedMotion()) {
+      setFlipping(new Set(added));
+      const t = window.setTimeout(() => setFlipping(new Set()), 1100);
+      timers.current.push(t);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handKey]);
+
+  // Mão mudou (jogou/comprou): nenhum destaque pendurado.
+  useEffect(() => {
     setFocus(null);
-    scrub.current = null;
+    if (!dragRef.current || dragRef.current.phase !== "drag") gesture.current = null;
   }, [handKey]);
 
   const w = n <= 5 ? 82 : n <= 7 ? 74 : n <= 10 ? 64 : 54;
@@ -1530,15 +1841,79 @@ function Hand(props: {
     return Math.min(n - 1, Math.max(0, idx));
   };
 
+  const isPlayable = (card: HandCard | undefined): card is HandCard =>
+    !!card && props.myTurn && props.playableIds.includes(card.id);
+
+  const cardOrigin = (cardId: string): { x: number; y: number; w: number } | null => {
+    const el = wrapRef.current?.querySelector<HTMLElement>(`[data-hand-card="${cardId}"]`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width };
+  };
+
+  /** Lugar onde a carta vai pousar na vaza (próxima posição da fileira). */
+  const trickSlot = (): { x: number; y: number; w: number } => {
+    const rect = props.tableRef.current?.getBoundingClientRect();
+    if (!rect) return { x: window.innerWidth / 2, y: window.innerHeight / 3, w: 72 };
+    const total = props.trickCount + 1;
+    const tw = total >= 5 ? 54 : total >= 4 ? 62 : 72;
+    const rowW = total * tw + (total - 1) * 8;
+    return {
+      x: rect.left + (rect.width - rowW) / 2 + props.trickCount * (tw + 8) + tw / 2,
+      y: rect.top + rect.height / 2 - 10,
+      w: tw,
+    };
+  };
+
+  const overTable = (x: number, y: number): boolean => {
+    const rect = props.tableRef.current?.getBoundingClientRect();
+    if (!rect) return false;
+    return x >= rect.left - 6 && x <= rect.right + 6 && y >= rect.top - 6 && y <= rect.bottom + 10;
+  };
+
+  /** Carta voa da posição atual até o lugar dela na vaza e então joga. */
+  const flyToTable = (card: HandCard, fromX: number, fromY: number, fromW: number) => {
+    if (reducedMotion()) {
+      setDragBoth(null);
+      props.onPlay(card.id);
+      return;
+    }
+    const slot = trickSlot();
+    // Primeiro quadro na posição de partida, depois voa até o lugar na vaza.
+    setDragBoth({ card, x: fromX, y: fromY, w: fromW, tilt: 0, over: true, phase: "fly", tx: fromX, ty: fromY, tw: fromW });
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const d = dragRef.current;
+        if (d && d.card.id === card.id && d.phase === "fly") {
+          setDragBoth({ ...d, tx: slot.x, ty: slot.y, tw: slot.w });
+        }
+      }),
+    );
+    const t = window.setTimeout(() => {
+      sfx.drop();
+      props.onPlay(card.id);
+      const t2 = window.setTimeout(() => setDragBoth(null), 60);
+      timers.current.push(t2);
+    }, 210);
+    timers.current.push(t);
+  };
+
+  const returnToHand = (d: DragVisual, origin: { x: number; y: number; w: number }) => {
+    sfx.slide();
+    setDragBoth({ ...d, phase: "return", tx: origin.x, ty: origin.y, tw: origin.w, tilt: 0 });
+    const t = window.setTimeout(() => setDragBoth(null), 215);
+    timers.current.push(t);
+  };
+
   const focusedCard = focus !== null ? hand[focus] : undefined;
-  const focusedPlayable = !!focusedCard && props.myTurn && props.playableIds.includes(focusedCard.id);
+  const focusedPlayable = isPlayable(focusedCard);
 
   return (
     <div>
       <div
         ref={wrapRef}
         role="group"
-        aria-label={n > 7 ? "Sua mão. Passe o dedo sobre as cartas para ver cada uma melhor; toque curto joga a carta." : "Sua mão"}
+        aria-label="Sua mão. Passe o dedo de lado para ver cada carta; arraste uma carta jogável até a mesa ou toque nela para jogar."
         className="relative flex items-end justify-center px-1 pb-1"
         style={{
           minHeight: n === 0 ? 72 : w * 1.4 + 44,
@@ -1550,45 +1925,128 @@ function Hand(props: {
         }}
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
-          if (e.button > 0) return;
-          scrub.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, moved: false, type: e.pointerType };
+          if (e.button > 0 || dragRef.current) return;
           const idx = indexFromX(e.clientX, false);
-          if (idx !== null) setFocus(idx);
+          if (idx === null) return;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            /* captura é só um reforço pro mouse sair da mão */
+          }
+          gesture.current = {
+            id: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            startIdx: idx,
+            startAt: Date.now(),
+            type: e.pointerType,
+            mode: "pending",
+            cardId: null,
+            origin: null,
+            travel: 0,
+            lastX: e.clientX,
+            lastY: e.clientY,
+          };
+          setFocus(idx);
         }}
         onPointerMove={(e) => {
-          const active = scrub.current;
-          if (active && active.id === e.pointerId) {
-            if (Math.abs(e.clientX - active.startX) > 10 || Math.abs(e.clientY - active.startY) > 14) {
-              active.moved = true;
+          const g = gesture.current;
+          if (!g || g.id !== e.pointerId) {
+            if (e.pointerType === "mouse" && !dragRef.current) setFocus(indexFromX(e.clientX, false));
+            return;
+          }
+          const dx = e.clientX - g.startX;
+          const dy = e.clientY - g.startY;
+          if (g.mode === "drag") {
+            const d = dragRef.current;
+            if (!d) return;
+            g.travel += Math.hypot(e.clientX - g.lastX, e.clientY - g.lastY);
+            if (g.travel > 120) {
+              g.travel = 0;
+              sfx.slide();
             }
-            if (active.moved || active.type === "mouse") {
-              const idx = indexFromX(e.clientX, true);
-              if (idx !== null) setFocus(idx);
-            }
-          } else if (e.pointerType === "mouse") {
-            setFocus(indexFromX(e.clientX, false));
+            g.lastX = e.clientX;
+            g.lastY = e.clientY;
+            setDragBoth({
+              ...d,
+              x: e.clientX,
+              y: e.clientY - d.w * 0.28,
+              tilt: Math.max(-11, Math.min(11, dx * 0.055)),
+              over: overTable(e.clientX, e.clientY),
+            });
+            return;
+          }
+          // Arrastar pra cima pega a carta (se jogável); de lado é scrub.
+          const card = hand[focus ?? g.startIdx] ?? hand[g.startIdx];
+          if (dy < -26 && -dy > Math.abs(dx) * 0.85 && isPlayable(card)) {
+            const origin = cardOrigin(card.id) ?? { x: g.startX, y: g.startY, w };
+            g.mode = "drag";
+            g.cardId = card.id;
+            g.origin = origin;
+            g.lastX = e.clientX;
+            g.lastY = e.clientY;
+            sfx.lift();
+            setDragBoth({
+              card,
+              x: e.clientX,
+              y: e.clientY - origin.w * 0.28,
+              w: origin.w,
+              tilt: Math.max(-11, Math.min(11, dx * 0.055)),
+              over: overTable(e.clientX, e.clientY),
+              phase: "drag",
+              tx: e.clientX,
+              ty: e.clientY,
+              tw: origin.w,
+            });
+            return;
+          }
+          if (Math.abs(dx) > 10) g.mode = "scrub";
+          if (g.mode === "scrub" || g.type === "mouse") {
+            const idx = indexFromX(e.clientX, true);
+            if (idx !== null) setFocus(idx);
           }
         }}
         onPointerUp={(e) => {
-          const active = scrub.current;
-          if (active && active.id === e.pointerId) {
-            if (active.moved) {
-              // Arrastou pra inspecionar: soltar não joga a carta.
-              suppressClick.current = true;
-              window.setTimeout(() => {
-                suppressClick.current = false;
-              }, 400);
+          const g = gesture.current;
+          if (!g || g.id !== e.pointerId) return;
+          gesture.current = null;
+          const d = dragRef.current;
+          if (g.mode === "drag" && d && d.phase === "drag") {
+            if (d.over) {
+              flyToTable(d.card, d.x, d.y, d.w);
+            } else if (g.origin) {
+              returnToHand(d, g.origin);
+            } else {
+              setDragBoth(null);
             }
-            scrub.current = null;
             if (e.pointerType !== "mouse") setFocus(null);
+            return;
           }
+          const quick = Date.now() - g.startAt < 450 && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 12;
+          if (g.mode === "pending" && quick) {
+            const card = hand[g.startIdx];
+            if (isPlayable(card)) {
+              const origin = cardOrigin(card.id) ?? { x: e.clientX, y: e.clientY, w };
+              sfx.lift();
+              flyToTable(card, origin.x, origin.y, origin.w);
+              if (e.pointerType !== "mouse") setFocus(null);
+              return;
+            }
+          }
+          if (e.pointerType !== "mouse") setFocus(null);
         }}
         onPointerCancel={() => {
-          scrub.current = null;
+          const g = gesture.current;
+          gesture.current = null;
+          const d = dragRef.current;
+          if (d && d.phase === "drag") {
+            if (g?.origin) returnToHand(d, g.origin);
+            else setDragBoth(null);
+          }
           setFocus(null);
         }}
         onPointerLeave={(e) => {
-          if (e.pointerType === "mouse" && !scrub.current) setFocus(null);
+          if (e.pointerType === "mouse" && !gesture.current) setFocus(null);
         }}
       >
         {n === 0 && props.playing && (
@@ -1603,38 +2061,50 @@ function Hand(props: {
           const isFocus = dist === 0;
           const baseAngle = (i - (n - 1) / 2) * Math.min(5, 26 / Math.max(n, 1));
           const angle = isFocus ? 0 : dist === 1 ? baseAngle * 0.55 : baseAngle;
-          const baseLift = playable ? -14 : Math.abs(i - (n - 1) / 2) * 1.6;
+          const baseLift = playable ? -16 : Math.abs(i - (n - 1) / 2) * 1.6;
           const lift = isFocus ? -42 : dist === 1 ? Math.min(baseLift, -18) : dist === 2 ? Math.min(baseLift, -6) : baseLift;
           const scale = isFocus ? (n <= 5 ? 1.1 : 1.2) : dist === 1 ? 1.04 : 1;
           const shiftX = focus === null || isFocus ? 0 : (i < focus ? -1 : 1) * (dist === 1 ? 13 : dist === 2 ? 6 : 0);
+          const isDragged = drag?.card.id === card.id;
+          const isFlipping = flipping.has(card.id);
+          const flipDelay = isFlipping ? [...flipping].indexOf(card.id) * 70 : 0;
           return (
             <button
               key={card.id}
               type="button"
+              data-hand-card={card.id}
               tabIndex={playable ? 0 : -1}
               aria-disabled={!playable}
-              aria-label={playable ? `Jogar ${cardName(card)}${forced ? " (obrigatória)" : ""}` : cardName(card)}
-              className={card.id === props.lastDrawnId ? "anim-deal-in" : ""}
+              aria-label={playable ? `Jogar ${cardName(card)}${forced ? " (obrigatória)" : ""}. Toque ou arraste até a mesa.` : cardName(card)}
               onFocus={() => setFocus(i)}
               onBlur={() => setFocus((f) => (f === i ? null : f))}
-              onClick={() => {
-                if (suppressClick.current) {
-                  suppressClick.current = false;
-                  return;
+              onClick={(e) => {
+                // Toque/clique do dedo e do mouse já foram tratados no gesto;
+                // aqui só o teclado (Enter/Espaço, detail 0).
+                if (e.detail !== 0) return;
+                if (playable && !dragRef.current) {
+                  const origin = cardOrigin(card.id) ?? { x: window.innerWidth / 2, y: window.innerHeight - 120, w };
+                  flyToTable(card, origin.x, origin.y, origin.w);
                 }
-                if (playable) props.onPlay(card.id);
               }}
               style={{
                 marginLeft: i === 0 ? 0 : -(w - step),
                 transform: `translateX(${shiftX}px) rotate(${angle}deg) translateY(${lift}px) scale(${scale})`,
                 transformOrigin: "50% 115%",
-                transition: "transform 0.12s ease-out, filter 0.12s ease-out",
-                filter: props.myTurn && !playable && !isFocus ? "brightness(0.68) saturate(0.75)" : undefined,
+                transition: "transform 0.12s ease-out, filter 0.12s ease-out, opacity 0.12s ease-out",
+                // Na sua vez: jogáveis acesas, o resto bem apagado.
+                filter:
+                  props.myTurn && !playable && !isFocus
+                    ? "brightness(0.55) saturate(0.6)"
+                    : playable && props.myTurn
+                      ? "brightness(1.06) saturate(1.08)"
+                      : undefined,
+                opacity: isDragged ? 0.16 : 1,
                 zIndex: isFocus ? 60 : dist === 1 ? 40 : playable ? 20 + i : i,
                 background: "transparent",
                 border: "none",
                 padding: 0,
-                cursor: playable ? "pointer" : "default",
+                cursor: playable ? "grab" : "default",
                 borderRadius: Math.round(w * 0.09),
                 touchAction: "none",
                 display: "block",
@@ -1648,19 +2118,35 @@ function Hand(props: {
                   width: w,
                   borderRadius: Math.round(w * 0.09),
                   lineHeight: 0,
+                  perspective: 700,
                   // Anel exatamente sobre o contorno da carta, sem deslocamento.
                   boxShadow: isFocus
                     ? "0 0 0 3px var(--accent2)"
                     : forced
                       ? "0 0 0 3px var(--accent2)"
                       : playable
-                        ? "0 0 0 3px var(--accent)"
+                        ? "0 0 0 3px var(--accent), 0 0 14px 1px var(--accent)"
                         : undefined,
                 }}
               >
-                <SizedCard width={w}>
-                  <CardFace card={card} />
-                </SizedCard>
+                {isFlipping ? (
+                  <div className="flip3d" style={{ animationDelay: `${flipDelay}ms` }}>
+                    <div className="flip-back">
+                      <SizedCard width={w}>
+                        <CardBack />
+                      </SizedCard>
+                    </div>
+                    <div className="flip-face">
+                      <SizedCard width={w}>
+                        <CardFace card={card} />
+                      </SizedCard>
+                    </div>
+                  </div>
+                ) : (
+                  <SizedCard width={w}>
+                    <CardFace card={card} />
+                  </SizedCard>
+                )}
                 {forced && (
                   <span
                     className="absolute inset-x-1 bottom-1 rounded-full px-1 py-0.5 text-center text-[9px] font-black uppercase tracking-wide"
@@ -1674,19 +2160,49 @@ function Hand(props: {
           );
         })}
       </div>
-      {/* legenda da carta em foco / dica do gesto */}
+      {/* legenda da carta em foco / estado do arraste */}
       <div className="flex h-6 items-center justify-center px-2" aria-live="polite">
-        {focusedCard ? (
+        {drag && drag.phase === "drag" ? (
+          <span
+            className="comic-chip whitespace-nowrap rounded-full px-3 py-0.5 text-xs font-black"
+            style={drag.over ? { background: "var(--accent)" } : undefined}
+          >
+            {cardName(drag.card)} · {drag.over ? "solte para jogar!" : "arraste até a mesa"}
+          </span>
+        ) : focusedCard ? (
           <span className="comic-chip whitespace-nowrap rounded-full px-3 py-0.5 text-xs font-black">
             {cardName(focusedCard)}
-            {focusedPlayable ? " · toque para jogar" : props.myTurn ? " · não jogável agora" : ""}
+            {focusedPlayable ? " · toque ou arraste pra mesa" : props.myTurn ? " · não jogável agora" : ""}
           </span>
         ) : n > 7 ? (
           <span className="text-[11px] font-bold" style={{ color: "var(--page-dim)" }}>
-            Passe o dedo sobre as cartas para ver melhor
+            Passe o dedo de lado para ver melhor
           </span>
         ) : null}
       </div>
+
+      {/* carta no ar: segue o dedo/mouse e voa até a mesa ao soltar */}
+      {drag && (
+        <div
+          aria-hidden
+          className="pointer-events-none fixed left-0 top-0 z-[70]"
+          style={{
+            width: drag.w,
+            lineHeight: 0,
+            filter: "drop-shadow(0 14px 14px rgba(10,10,10,0.4))",
+            transform:
+              drag.phase === "drag"
+                ? `translate(${drag.x - drag.w / 2}px, ${drag.y - (drag.w * 1.4) / 2}px) rotate(${drag.tilt}deg) scale(1.07)`
+                : `translate(${drag.tx - drag.w / 2}px, ${drag.ty - (drag.w * 1.4) / 2}px) rotate(0deg) scale(${drag.tw / drag.w})`,
+            transition: drag.phase === "drag" ? "none" : "transform 0.21s cubic-bezier(0.3, 0.7, 0.3, 1)",
+            willChange: "transform",
+          }}
+        >
+          <SizedCard width={drag.w}>
+            <CardFace card={drag.card} />
+          </SizedCard>
+        </div>
+      )}
     </div>
   );
 }
@@ -1767,6 +2283,7 @@ function SeatChip({
   remainingS,
   timePct,
   urgent,
+  receiving,
 }: {
   player: Player;
   room: Room;
@@ -1774,12 +2291,14 @@ function SeatChip({
   remainingS: number | null;
   timePct: number;
   urgent: boolean;
+  receiving?: boolean;
 }) {
   const isTurn = room.turnId === player.id && room.status === "playing";
   const isMe = player.id === room.you.playerId;
   return (
     <div
-      className="relative flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-0.5 pr-2"
+      data-seat={player.id}
+      className={`relative flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-0.5 pr-2${receiving ? " anim-seat-pop" : ""}`}
       style={{
         background: isTurn ? "var(--accent)" : "#ffffff",
         color: "#141414",
@@ -1795,8 +2314,8 @@ function SeatChip({
         <span className="flex items-center gap-1">
           <span className="max-w-[72px] truncate text-xs font-black">{isMe ? "Você" : player.name}</span>
           {isLeader && (
-            <span role="img" aria-label="Líder nos pontos" className="inline-flex shrink-0">
-              <CrownMark size={13} />
+            <span role="img" aria-label="Líder nos pontos" className="anim-crown-live shrink-0">
+              <CrownMark size={15} />
             </span>
           )}
         </span>
@@ -1938,6 +2457,7 @@ function Modal(props: { title: string; onClose: () => void; children: React.Reac
 
 function RulesModal({ onClose }: { onClose: () => void }) {
   const rules: [string, string][] = [
+    ["Suas cartas", "Sua mão fica organizada sozinha, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. Passe o dedo de lado sobre a mão para ver cada carta melhor; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a coroa animada no nome e tinge a mesa com a cor dele."],
     ["A mesa", "De 2 a 6 jogadores, com 2, 3 ou 4 baralhos completos misturados (cada baralho tem 52 cartas + 2 coringas). Todo mundo começa com 3 cartas."],
     ["A vaza", "Quem abre a rodada joga qualquer carta e define o naipe. Os outros são obrigados a jogar carta do mesmo naipe. A maior carta do naipe vence a vaza e leva todas as cartas jogadas. Quem venceu abre a próxima rodada."],
     ["Pontuação", "Não conta o número de vazas vencidas, e sim os pontos: cada carta vale 1 ponto. Ganhou uma vaza de 4 cartas? Soma 4 pontos. Levar o pote acumulado de um empate soma todas as cartas dele também. Recolher a vaza e as cartas da reta final também valem 1 ponto por carta. Vence quem somar mais pontos no fim."],

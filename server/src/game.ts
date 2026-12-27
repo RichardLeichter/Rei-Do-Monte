@@ -382,15 +382,6 @@ function topContenders(state: GameState): TrickPlay[] {
   return pool.filter((t) => t.card.rank === top);
 }
 
-function nextSeat(state: GameState, fromId: string): PlayerT | undefined {
-  const idx = state.players.findIndex((p) => p.id === fromId);
-  for (let step = 1; step <= state.players.length; step++) {
-    const p = state.players[(idx + step) % state.players.length];
-    if (p) return p;
-  }
-  return undefined;
-}
-
 function finishGame(state: GameState): void {
   state.status = "finished";
   setTurn(state, null);

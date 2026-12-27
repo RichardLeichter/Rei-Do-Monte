@@ -22,7 +22,7 @@ function ac(): AudioContext | null {
   }
 }
 
-function noiseBurst(duration: number, freq: number, gain: number, type: BiquadFilterType = "bandpass") {
+function noiseBurst(duration: number, freq: number, gain: number, type: BiquadFilterType = "bandpass", freqEnd?: number) {
   const audio = ac();
   if (!audio) return;
   const len = Math.floor(audio.sampleRate * duration);
@@ -33,7 +33,8 @@ function noiseBurst(duration: number, freq: number, gain: number, type: BiquadFi
   src.buffer = buffer;
   const filter = audio.createBiquadFilter();
   filter.type = type;
-  filter.frequency.value = freq;
+  filter.frequency.setValueAtTime(freq, audio.currentTime);
+  if (freqEnd) filter.frequency.exponentialRampToValueAtTime(freqEnd, audio.currentTime + duration);
   filter.Q.value = 0.9;
   const g = audio.createGain();
   g.gain.setValueAtTime(gain, audio.currentTime);
@@ -89,5 +90,24 @@ export const sfx = {
   },
   click() {
     tone(660, 0, 0.05, 0.03, "triangle");
+  },
+  /** Carta saindo da mão ao começar o arraste: swish curto e macio. */
+  lift() {
+    noiseBurst(0.16, 1500, 0.055, "bandpass", 2800);
+  },
+  /** Deslize suave enquanto arrasta (disparado por distância percorrida). */
+  slide() {
+    noiseBurst(0.09, 2100, 0.022, "bandpass", 1500);
+  },
+  /** Carta pousando na mesa ao soltar: swish + toque macio. */
+  drop() {
+    noiseBurst(0.13, 2600, 0.06, "bandpass", 900);
+    tone(165, 0.05, 0.09, 0.045, "triangle");
+  },
+  /** Vaza sendo recolhida: várias cartas deslizando juntas pro vencedor. */
+  collect() {
+    noiseBurst(0.32, 1200, 0.06, "bandpass", 2400);
+    setTimeout(() => noiseBurst(0.22, 1800, 0.045, "bandpass", 1100), 110);
+    setTimeout(() => tone(150, 0, 0.1, 0.04, "triangle"), 260);
   },
 };
