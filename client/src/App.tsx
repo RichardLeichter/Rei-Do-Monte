@@ -193,6 +193,49 @@ function reducedMotion(): boolean {
   }
 }
 
+/**
+ * Altura REAL da tela em px, guardada em --rdm-vh.
+ * No celular (POCO/Chrome) o dvh/vh e o % NÃO acompanham a entrada e a
+ * saída da tela cheia: o painel de configurações ficava medido pela
+ * altura antiga, passava da tela e não rolava até as últimas opções.
+ * Aqui quem manda é a medida de verdade (visualViewport), recalculada
+ * em resize, rotação e fullscreenchange — com repetições atrasadas,
+ * porque o Android demora um instante pra assentar a tela cheia.
+ */
+function measureViewportHeight(): void {
+  try {
+    const h = Math.round(window.visualViewport?.height ?? window.innerHeight);
+    if (h > 0) document.documentElement.style.setProperty("--rdm-vh", `${h}px`);
+  } catch {
+    /* sem medida, o CSS cai pro 100dvh */
+  }
+}
+
+function useRealViewportHeight(): void {
+  useEffect(() => {
+    const timers: number[] = [];
+    const measureSoon = () => {
+      measureViewportHeight();
+      window.requestAnimationFrame(measureViewportHeight);
+      for (const ms of [60, 180, 400]) timers.push(window.setTimeout(measureViewportHeight, ms));
+    };
+    measureSoon();
+    window.addEventListener("resize", measureViewportHeight);
+    window.addEventListener("orientationchange", measureSoon);
+    document.addEventListener("fullscreenchange", measureSoon);
+    document.addEventListener("webkitfullscreenchange", measureSoon);
+    window.visualViewport?.addEventListener("resize", measureViewportHeight);
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      window.removeEventListener("resize", measureViewportHeight);
+      window.removeEventListener("orientationchange", measureSoon);
+      document.removeEventListener("fullscreenchange", measureSoon);
+      document.removeEventListener("webkitfullscreenchange", measureSoon);
+      window.visualViewport?.removeEventListener("resize", measureViewportHeight);
+    };
+  }, []);
+}
+
 export function App() {
   const queryClient = useQueryClient();
   // Link de convite (?sala=ABCDE): abre na aba Entrar com o código pronto.
@@ -230,6 +273,8 @@ export function App() {
   const [soundOn, setSoundOn] = useState(soundEnabled());
   // Clique suave em todos os botões/menus + áudio acordado no 1º toque.
   useEffect(() => installUiClicks(), []);
+  // Altura real da tela (--rdm-vh), inclusive entrando/saindo da tela cheia.
+  useRealViewportHeight();
   const toastTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -742,8 +787,12 @@ export function App() {
       data-contrast={contrastHigh ? "high" : undefined}
       data-font={fontScale}
       data-night={nightMode ? "on" : undefined}
-      className={inGame ? "pop-page overflow-hidden" : "pop-page min-h-screen"}
-      style={inGame ? { height: "100dvh", overscrollBehavior: "none" } : undefined}
+      className={inGame ? "pop-page overflow-hidden" : "pop-page"}
+      style={
+        inGame
+          ? { height: "var(--rdm-vh, 100dvh)", overscrollBehavior: "none" }
+          : { minHeight: "var(--rdm-vh, 100dvh)" }
+      }
     >
       <LivingBackground />
       {!session && (
@@ -1326,7 +1375,10 @@ function Home(props: {
   const effectiveDecks = mode === "curta" ? 1 : decks;
 
   return (
-    <main className="anim-screen-in relative z-[1] mx-auto flex min-h-[100dvh] w-full min-w-0 max-w-[1440px] flex-col px-3 pb-safe pt-3 min-[420px]:px-4 sm:px-6 sm:pt-4 lg:px-10 xl:px-14">
+    <main
+      className="anim-screen-in relative z-[1] mx-auto flex w-full min-w-0 max-w-[1440px] flex-col px-3 pb-safe pt-3 min-[420px]:px-4 sm:px-6 sm:pt-4 lg:px-10 xl:px-14"
+      style={{ minHeight: "var(--rdm-vh, 100dvh)" }}
+    >
       {/* topo: ajuda e som */}
       <div className="flex items-center justify-end gap-2">
         <span className="mr-auto" />
@@ -3902,7 +3954,7 @@ function FinishedPanel(props: {
 
   return (
     <div
-      className="anim-screen-in fixed inset-0 z-[80] flex flex-col overflow-hidden"
+      className="anim-screen-in modal-overlay fixed inset-x-0 top-0 z-[80] flex flex-col overflow-hidden"
       role="dialog"
       aria-label="Fim da partida"
       style={{
@@ -3916,7 +3968,7 @@ function FinishedPanel(props: {
       }}
     >
       <LivingBackground />
-      <div className="relative z-[1] flex min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-3 pt-4 min-[420px]:px-4">
+      <div className="modal-scroll relative z-[1] flex min-h-0 min-w-0 flex-1 px-3 pb-3 pt-4 min-[420px]:px-4">
         <div className="m-auto flex w-full min-w-0 max-w-xl flex-col lg:max-w-3xl">
           <div className="relative mx-auto w-fit">
             <div aria-hidden className="absolute -left-8 top-1">
@@ -4071,28 +4123,63 @@ function FinishedPanel(props: {
 /* ---------------- Modais ---------------- */
 
 function Modal(props: { title: string; onClose: () => void; centered?: boolean; children: React.ReactNode }) {
-  // Altura SEMPRE em % do overlay fixo (que acompanha a tela real),
-  // nunca em dvh/vh: em tela cheia no celular o dvh não bate com a
-  // altura visível, o painel passava da tela e as opções não rolavam.
-  // Título fixo no topo; só o corpo rola (dedo, roda e controle).
+  // Altura SEMPRE pela medida real da tela (--rdm-vh, recalculada ao
+  // entrar/sair da tela cheia), nunca dvh/vh/%: no celular essas
+  // medidas ficam presas na altura de antes do fullscreen, o painel
+  // passava da tela e as opções de baixo não rolavam. Título fixo no
+  // topo; só o corpo rola (dedo, roda e controle).
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Ao entrar/sair da tela cheia (ou girar a tela) com o painel
+    // aberto, o Android pode deixar a área rolável "congelada" no
+    // tamanho antigo. Recalcular a altura e forçar o navegador a
+    // remontar a rolagem destrava — mantendo onde o jogador estava.
+    const timers: number[] = [];
+    const unstick = () => {
+      measureViewportHeight();
+      const el = scrollRef.current;
+      if (!el) return;
+      const top = el.scrollTop;
+      el.style.overflowY = "hidden";
+      void el.offsetHeight; // força o recálculo de layout
+      el.style.overflowY = "auto";
+      el.scrollTop = Math.min(top, Math.max(0, el.scrollHeight - el.clientHeight));
+    };
+    const unstickSoon = () => {
+      window.requestAnimationFrame(unstick);
+      timers.push(window.setTimeout(unstick, 140));
+      timers.push(window.setTimeout(unstick, 420));
+    };
+    document.addEventListener("fullscreenchange", unstickSoon);
+    document.addEventListener("webkitfullscreenchange", unstickSoon);
+    window.addEventListener("orientationchange", unstickSoon);
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      document.removeEventListener("fullscreenchange", unstickSoon);
+      document.removeEventListener("webkitfullscreenchange", unstickSoon);
+      window.removeEventListener("orientationchange", unstickSoon);
+    };
+  }, []);
   return (
     <div
       className={
         props.centered
-          ? "fixed inset-0 z-40 flex items-center justify-center p-4 min-[420px]:p-6"
-          : "fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-6"
+          ? "modal-overlay fixed inset-x-0 top-0 z-40 flex items-center justify-center p-4 min-[420px]:p-6"
+          : "modal-overlay fixed inset-x-0 top-0 z-40 flex items-end justify-center sm:items-center sm:p-6"
       }
-      style={{ background: "rgba(10,10,10,0.55)", height: "100%" }}
+      style={{ background: "rgba(10,10,10,0.55)" }}
       role="dialog"
       aria-label={props.title}
     >
       <div
         className={
           props.centered
-            ? "comic-panel anim-pop-in flex max-h-full w-full min-w-0 max-w-md flex-col p-4 min-[420px]:p-5"
-            : "comic-panel anim-pop-in flex max-h-full w-full min-w-0 max-w-2xl flex-col rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]"
+            ? "comic-panel modal-panel modal-panel-centered anim-pop-in flex min-h-0 w-full min-w-0 max-w-md flex-col p-4 min-[420px]:p-5"
+            : "comic-panel modal-panel anim-pop-in flex min-h-0 w-full min-w-0 max-w-2xl flex-col rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]"
         }
-        style={{ maxWidth: props.centered ? 448 : 672 }}
+        // Sem fill "both": transform retido da animação congela a
+        // rolagem do corpo em alguns Androids em tela cheia.
+        style={{ maxWidth: props.centered ? 448 : 672, animationFillMode: "backwards" }}
       >
         <div className="mb-3 flex min-w-0 shrink-0 items-center justify-between gap-2">
           <h2 className="font-display min-w-0 break-words text-xl uppercase leading-tight min-[420px]:text-2xl">{props.title}</h2>
@@ -4100,10 +4187,7 @@ function Modal(props: { title: string; onClose: () => void; centered?: boolean; 
             <Icon name="x" />
           </IconBtn>
         </div>
-        <div
-          className="modal-scroll min-h-0 flex-1 overflow-y-auto"
-          style={{ overscrollBehavior: "contain", touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}
-        >
+        <div ref={scrollRef} data-modal-scroll className="modal-scroll min-h-0 flex-1">
           {props.children}
         </div>
       </div>
@@ -4379,6 +4463,11 @@ function FullscreenRow({ showToast }: { showToast: (m: string) => void }) {
     } finally {
       busy.current = false;
       setOn(fsIsOn());
+      // Altura nova vale já: o painel aberto se remede na hora (e de
+      // novo quando o Android termina de assentar a tela cheia).
+      measureViewportHeight();
+      window.setTimeout(measureViewportHeight, 160);
+      window.setTimeout(measureViewportHeight, 450);
     }
   };
   return <ToggleRow label="Tela cheia" value={on} onChange={(v) => void toggle(v)} />;
