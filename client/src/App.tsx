@@ -1358,15 +1358,8 @@ function Home(props: {
                 a logo inteira aparece, sem corte nas letras. */}
             <LogoArt className="mx-auto block h-auto w-full max-w-[520px] object-contain lg:mx-0 lg:max-w-[640px] xl:max-w-[700px]" />
           </h1>
-          <p
-            className="relative z-[1] mx-auto mt-4 w-full max-w-[460px] break-words text-sm font-semibold leading-snug sm:mt-5 sm:text-base lg:mx-0 lg:text-lg"
-            style={{ color: "var(--page-dim)" }}
-          >
-            Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. Quem zerar a mão encerra a
-            partida. De 2 a 6 jogadores, com amigos pelo código ou robôs na hora.
-          </p>
           {/* nome */}
-          <div className="mx-auto mt-4 w-full min-w-0 max-w-[460px] text-left lg:mx-0">
+          <div className="mx-auto mt-5 w-full min-w-0 max-w-[460px] text-left lg:mx-0">
             <span className="font-display block text-sm uppercase tracking-wide">
               Seu nome na mesa <span className="normal-case tracking-normal" style={{ color: "var(--page-dim)" }}>(até 9 letras)</span>
             </span>
