@@ -1,7 +1,10 @@
-// Cartas desenhadas em código — pop art de quadrinhos: cores chapadas,
-// contorno preto grosso, meio-tom discreto, raios e onda rosa.
-// Valor e naipe sempre legíveis; a paleta muda com o estilo escolhido.
-import type { CSSProperties } from "react";
+// Cartas desenhadas em código — pop art de quadrinhos com acabamento de
+// baralho de verdade: moldura dupla com cantos ornamentados, figuras da
+// corte ilustradas (Rei, Rainha, Valete, Ás e Coringa), coroa redesenhada
+// com joias, números em relevo e verso com o nome inteiro dentro das
+// bordas em qualquer tamanho. A paleta muda com o estilo escolhido; no
+// Nanquim o CSS tira a cor e entra a hachura de tinta.
+import { useId, type CSSProperties, type ReactNode } from "react";
 
 export type Suit = "spades" | "hearts" | "diamonds" | "clubs";
 export interface CardData {
@@ -32,6 +35,7 @@ export function cardName(card: CardData): string {
 
 const INK = "#141414";
 const SKIN = "#f6cf9f";
+const SKIN_SHADE = "#e3ac74";
 
 function inkColor(card: CardData): string {
   if (card.suit === null) return "var(--deck-red)";
@@ -60,111 +64,231 @@ export function Lightning({ size = 28, color = "var(--accent)", style }: { size?
   );
 }
 
-/** Coroa simples de tinta. */
-export function CrownMark({ size = 56, color = "var(--accent)" }: { size?: number; color?: string }) {
+/**
+ * Coroa do Rei do Monte, redesenhada: cinco pontas com orbes, faixa com
+ * joias, brilho no metal e sombra de tinta. Legível do chip do líder
+ * (11px) até a tela do vencedor.
+ */
+export function CrownMark({
+  size = 56,
+  color = "var(--accent)",
+  style,
+}: {
+  size?: number;
+  color?: string;
+  style?: CSSProperties;
+}) {
+  const gid = useId().replace(/[^a-zA-Z0-9]/g, "");
   return (
-    <svg viewBox="0 0 100 74" width={size} height={size * 0.74} aria-hidden style={{ display: "block", overflow: "visible" }}>
-      <path d="M6 54 L12 18 L34 40 L50 10 L66 40 L88 18 L94 54 Z" fill={color} stroke={INK} strokeWidth="4.5" strokeLinejoin="round" />
-      <rect x="6" y="54" width="88" height="10" rx="3" fill={color} stroke={INK} strokeWidth="4.5" />
-      <circle cx="12" cy="14" r="6.5" fill={color} stroke={INK} strokeWidth="4" />
-      <circle cx="50" cy="7" r="7" fill={color} stroke={INK} strokeWidth="4" />
-      <circle cx="88" cy="14" r="6.5" fill={color} stroke={INK} strokeWidth="4" />
+    <svg
+      viewBox="0 0 120 88"
+      width={size}
+      height={size * 0.733}
+      aria-hidden
+      style={{ display: "block", overflow: "visible", ...style }}
+    >
+      <defs>
+        <linearGradient id={`crown-${gid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.55" />
+          <stop offset="38%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
+        </linearGradient>
+      </defs>
+      {/* pontas */}
+      <path
+        d="M10 62 L16 22 L38 46 L60 14 L82 46 L104 22 L110 62 Z"
+        fill={color}
+        stroke={INK}
+        strokeWidth="5"
+        strokeLinejoin="round"
+      />
+      <path d="M10 62 L16 22 L38 46 L60 14 L82 46 L104 22 L110 62 Z" fill={`url(#crown-${gid})`} />
+      {/* facetas */}
+      <path d="M60 14 L60 62 M38 46 L44 62 M82 46 L76 62" stroke={INK} strokeWidth="2.6" opacity="0.35" fill="none" />
+      <path d="M22 34 L30 52 M98 34 L90 52" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.65" fill="none" />
+      {/* orbes das pontas */}
+      <circle cx="16" cy="17" r="7" fill={color} stroke={INK} strokeWidth="4.4" />
+      <circle cx="60" cy="9" r="8" fill={color} stroke={INK} strokeWidth="4.4" />
+      <circle cx="104" cy="17" r="7" fill={color} stroke={INK} strokeWidth="4.4" />
+      <circle cx="13.5" cy="14.5" r="2" fill="#ffffff" opacity="0.9" />
+      <circle cx="57" cy="6" r="2.4" fill="#ffffff" opacity="0.9" />
+      <circle cx="101.5" cy="14.5" r="2" fill="#ffffff" opacity="0.9" />
+      {/* faixa com joias */}
+      <rect x="10" y="62" width="100" height="15" rx="4" fill={color} stroke={INK} strokeWidth="5" />
+      <rect x="10" y="62" width="100" height="15" rx="4" fill={`url(#crown-${gid})`} />
+      <path d="M60 64.5 L66 69.5 L60 74.5 L54 69.5 Z" fill="var(--deck-red, #f43f5e)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
+      <circle cx="34" cy="69.5" r="4" fill="var(--accent2, #ff6fa5)" stroke={INK} strokeWidth="2.6" />
+      <circle cx="86" cy="69.5" r="4" fill="var(--accent2, #ff6fa5)" stroke={INK} strokeWidth="2.6" />
+      <circle cx="20" cy="69.5" r="2.2" fill={INK} opacity="0.55" />
+      <circle cx="100" cy="69.5" r="2.2" fill={INK} opacity="0.55" />
     </svg>
   );
 }
 
-/* ---------------- Figuras da corte (chapadas, tinta grossa) ---------------- */
+/* ---------------- Figuras da corte ----------------
+   Bustos ilustrados com tinta grossa, sombra chapada, hachura leve e
+   o naipe costurado no manto. Cada figura tem silhueta própria:
+   Rei de barba e cetro, Rainha de cabelo solto e tiara, Valete de
+   chapéu com pluma. */
+
+function Hatch({ d, opacity = 0.28 }: { d: string; opacity?: number }) {
+  return <path d={d} stroke={INK} strokeWidth="1.7" strokeLinecap="round" fill="none" opacity={opacity} />;
+}
 
 function CourtFigure({ rank, suit, ink }: { rank: number; suit: Suit; ink: string }) {
   const glyph = SUIT_GLYPH[suit];
   const isK = rank === 13;
   const isQ = rank === 12;
   return (
-    <svg viewBox="0 0 100 134" style={{ width: "100%", height: "100%", display: "block" }} aria-hidden>
+    <svg viewBox="0 0 100 150" style={{ width: "100%", height: "100%", display: "block" }} aria-hidden>
       {/* manto */}
-      <path d="M12 134 C14 106 26 94 50 94 C74 94 86 106 88 134 Z" fill={ink} stroke={INK} strokeWidth="3.5" strokeLinejoin="round" />
-      <path d="M68 98 C78 104 84 116 86 134 L70 134 C70 120 69 108 68 98Z" fill="#000" opacity="0.18" />
-      {/* gola */}
+      <path d="M8 150 C10 118 24 102 50 102 C76 102 90 118 92 150 Z" fill={ink} stroke={INK} strokeWidth="3.6" strokeLinejoin="round" />
+      <path d="M72 106 C84 114 90 130 91 150 L74 150 C74 134 73 119 72 106Z" fill="#000" opacity="0.2" />
+      <path d="M16 132 C22 118 32 110 42 106 C34 116 28 130 26 150 L12 150 C12 143 13 137 16 132Z" fill="#fff" opacity="0.14" />
+      {/* naipes costurados no manto */}
+      <text x="24" y="140" textAnchor="middle" fontSize="11" fontWeight="900" fill="#ffffff" opacity="0.4">{glyph}</text>
+      <text x="76" y="140" textAnchor="middle" fontSize="11" fontWeight="900" fill="#ffffff" opacity="0.4">{glyph}</text>
+      <Hatch d="M64 122 l7 10 M60 128 l6 9" opacity={0.22} />
+
+      {/* gola de arminho (Rei/Valete) ou decote com colar (Rainha) */}
       {isQ ? (
-        <path d="M34 96 L50 114 L66 96 L60 92 L50 102 L40 92 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+        <>
+          <path d="M32 104 L50 126 L68 104 L62 99 L50 112 L38 99 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+          <path d="M38 100 Q50 110 62 100" fill="none" stroke={INK} strokeWidth="2.4" />
+          <circle cx="43" cy="104.5" r="2.2" fill="#fff" stroke={INK} strokeWidth="1.6" />
+          <circle cx="50" cy="106.5" r="2.6" fill="var(--deck-accent2)" stroke={INK} strokeWidth="1.8" />
+          <circle cx="57" cy="104.5" r="2.2" fill="#fff" stroke={INK} strokeWidth="1.6" />
+        </>
       ) : (
-        <path d="M32 94 L50 116 L68 94 L74 100 L50 128 L26 100 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+        <>
+          <path d="M28 102 L50 128 L72 102 L79 109 L50 142 L21 109 Z" fill="var(--deck-face)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+          <circle cx="38" cy="112" r="1.9" fill={INK} />
+          <circle cx="62" cy="112" r="1.9" fill={INK} />
+          <circle cx="44" cy="122" r="1.9" fill={INK} />
+          <circle cx="56" cy="122" r="1.9" fill={INK} />
+          <circle cx="50" cy="132" r="1.9" fill={INK} />
+        </>
       )}
-      <circle cx="50" cy="124" r="9.5" fill="var(--deck-face)" stroke={INK} strokeWidth="3" />
-      <text x="50" y="129.5" textAnchor="middle" fontSize="13" fontWeight="900" fill={ink}>{glyph}</text>
+      {/* medalhão com o naipe */}
+      <circle cx="50" cy="138" r="10" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+      <circle cx="50" cy="138" r="10" fill="none" stroke="#fff" strokeWidth="1.6" opacity="0.5" strokeDasharray="3 4" />
+      <text x="50" y="143.5" textAnchor="middle" fontSize="13" fontWeight="900" fill={ink}>{glyph}</text>
 
-      {/* cabelo da rainha */}
+      {/* cabelo da Rainha, solto em ondas */}
       {isQ && (
-        <path
-          d="M50 22 C28 22 20 40 22 62 C23 78 18 88 14 96 C24 92 28 96 30 88 C32 98 40 100 42 92 L58 92 C60 100 68 98 70 88 C72 96 76 92 86 96 C82 88 77 78 78 62 C80 40 72 22 50 22Z"
-          fill="var(--deck-accent2)"
-          stroke={INK}
-          strokeWidth="3.5"
-          strokeLinejoin="round"
-        />
+        <>
+          <path
+            d="M50 24 C27 24 18 44 20 68 C21 86 15 96 10 106 C20 102 25 107 27 98 C29 109 38 111 40 101 L60 101 C62 111 71 109 73 98 C75 107 80 102 90 106 C85 96 79 86 80 68 C82 44 73 24 50 24Z"
+            fill="var(--deck-accent2)"
+            stroke={INK}
+            strokeWidth="3.6"
+            strokeLinejoin="round"
+          />
+          <path d="M30 40 C26 56 27 74 31 90 M70 40 C74 56 73 74 69 90 M40 30 C36 44 36 58 38 72" fill="none" stroke={INK} strokeWidth="2.2" opacity="0.35" strokeLinecap="round" />
+          <path d="M26 52 C24 66 25 80 28 92" fill="none" stroke="#fff" strokeWidth="2.6" opacity="0.5" strokeLinecap="round" />
+        </>
       )}
 
-      {/* rosto */}
-      <ellipse cx="50" cy="60" rx="19" ry="23" fill={SKIN} stroke={INK} strokeWidth="3.5" />
-      <path d="M62 42 C68 50 69 66 64 78 C68 64 67 52 62 42Z" fill="#e0aa72" opacity="0.75" />
+      {/* pescoço e rosto */}
+      <rect x="43" y="84" width="14" height="16" rx="5" fill={SKIN_SHADE} stroke={INK} strokeWidth="3" />
+      <ellipse cx="50" cy="62" rx="20" ry="25" fill={SKIN} stroke={INK} strokeWidth="3.6" />
+      <path d="M63 42 C70 52 71 70 65 84 C70 68 69 53 63 42Z" fill={SKIN_SHADE} opacity="0.8" />
+      <ellipse cx="30" cy="64" rx="3.6" ry="5.5" fill={SKIN} stroke={INK} strokeWidth="2.8" />
+      <ellipse cx="70" cy="64" rx="3.6" ry="5.5" fill={SKIN} stroke={INK} strokeWidth="2.8" />
 
       {isK && (
         <>
-          <path d="M32 62 C32 82 40 94 50 94 C60 94 68 82 68 62 C64 74 58 78 50 78 C42 78 36 74 32 62Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
-          <path d="M40 72 Q50 67 60 72 Q55 76 50 74 Q45 76 40 72Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="2.4" strokeLinejoin="round" />
-          <path d="M28 40 L33 14 L45 30 L50 10 L55 30 L67 14 L72 40 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.5" strokeLinejoin="round" />
-          <rect x="28" y="38" width="44" height="8" rx="3" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.5" />
-          <circle cx="33" cy="11" r="4.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-          <circle cx="50" cy="7" r="5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-          <circle cx="67" cy="11" r="4.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-          <text x="50" y="45.5" textAnchor="middle" fontSize="9" fontWeight="900" fill={ink}>{glyph}</text>
-          <path d="M36 52 l9 2 M64 52 l-9 2" stroke={INK} strokeWidth="3" strokeLinecap="round" />
-          <circle cx="41" cy="58" r="2.4" fill={INK} />
-          <circle cx="59" cy="58" r="2.4" fill={INK} />
-          <path d="M50 58 q3 6 0 9" stroke={INK} strokeWidth="2.2" fill="none" strokeLinecap="round" />
+          {/* barba cheia com fios */}
+          <path d="M31 62 C30 86 39 100 50 100 C61 100 70 86 69 62 C65 76 58 81 50 81 C42 81 35 76 31 62Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.2" strokeLinejoin="round" />
+          <path d="M38 84 q2 7 5 10 M50 86 v11 M62 84 q-2 7 -5 10" stroke="#fff" strokeWidth="2" fill="none" opacity="0.35" strokeLinecap="round" />
+          {/* bigode */}
+          <path d="M38 76 Q50 69 62 76 Q56 81 50 78.5 Q44 81 38 76Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
+          {/* coroa do Rei */}
+          <path d="M27 44 L32 15 L44 32 L50 11 L56 32 L68 15 L73 44 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.6" strokeLinejoin="round" />
+          <path d="M50 11 L50 44 M44 32 L46 44 M56 32 L54 44" stroke={INK} strokeWidth="2" opacity="0.3" fill="none" />
+          <rect x="27" y="42" width="46" height="9" rx="3.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.6" />
+          <circle cx="32" cy="12" r="4.8" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+          <circle cx="50" cy="8" r="5.4" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+          <circle cx="68" cy="12" r="4.8" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+          <text x="50" y="49.5" textAnchor="middle" fontSize="9.5" fontWeight="900" fill={ink}>{glyph}</text>
+          <circle cx="37" cy="46.5" r="2.4" fill="var(--deck-accent2)" stroke={INK} strokeWidth="1.8" />
+          <circle cx="63" cy="46.5" r="2.4" fill="var(--deck-accent2)" stroke={INK} strokeWidth="1.8" />
+          {/* olhar de rei */}
+          <path d="M34 56 l11 2.5 M66 56 l-11 2.5" stroke={INK} strokeWidth="3.4" strokeLinecap="round" />
+          <circle cx="40.5" cy="62" r="2.6" fill={INK} />
+          <circle cx="59.5" cy="62" r="2.6" fill={INK} />
+          <circle cx="41.4" cy="61" r="0.9" fill="#fff" />
+          <circle cx="60.4" cy="61" r="0.9" fill="#fff" />
+          <path d="M50 61 q3.5 7 0 10.5" stroke={INK} strokeWidth="2.4" fill="none" strokeLinecap="round" />
+          {/* cetro */}
+          <path d="M86 150 L84 96" stroke={INK} strokeWidth="5" strokeLinecap="round" />
+          <path d="M86 150 L84 96" stroke="var(--deck-accent)" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="84" cy="88" r="8" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
+          <text x="84" y="92.5" textAnchor="middle" fontSize="10" fontWeight="900" fill={ink}>{glyph}</text>
         </>
       )}
 
       {isQ && (
         <>
-          <path d="M34 42 Q50 26 66 42 L62 34 Q50 24 38 34 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
-          <circle cx="50" cy="28" r="5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-          <text x="50" y="32" textAnchor="middle" fontSize="8" fontWeight="900" fill={ink}>{glyph}</text>
-          <path d="M35 54 q6 -4 11 0 M54 54 q6 -4 11 0" stroke={INK} strokeWidth="2.6" fill="none" strokeLinecap="round" />
-          <circle cx="41" cy="57" r="2.4" fill={INK} />
-          <circle cx="59" cy="57" r="2.4" fill={INK} />
-          <path d="M50 58 q2.5 5 0 8" stroke={INK} strokeWidth="2" fill="none" strokeLinecap="round" />
-          <path d="M43 72 Q50 68 57 72 Q50 78 43 72Z" fill="var(--deck-red)" stroke={INK} strokeWidth="2.2" strokeLinejoin="round" />
-          <circle cx="37" cy="67" r="3.4" fill="var(--deck-accent2)" opacity="0.55" />
-          <circle cx="63" cy="67" r="3.4" fill="var(--deck-accent2)" opacity="0.55" />
-          <circle cx="31" cy="66" r="3" fill="var(--deck-accent)" stroke={INK} strokeWidth="2.2" />
-          <circle cx="69" cy="66" r="3" fill="var(--deck-accent)" stroke={INK} strokeWidth="2.2" />
+          {/* tiara com joia do naipe */}
+          <path d="M31 46 Q50 26 69 46 L64 35 Q50 23 36 35 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" strokeLinejoin="round" />
+          <circle cx="50" cy="29" r="6" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+          <text x="50" y="33.5" textAnchor="middle" fontSize="9" fontWeight="900" fill={ink}>{glyph}</text>
+          <circle cx="38" cy="37" r="2.6" fill="var(--deck-accent2)" stroke={INK} strokeWidth="2" />
+          <circle cx="62" cy="37" r="2.6" fill="var(--deck-accent2)" stroke={INK} strokeWidth="2" />
+          {/* sobrancelhas, cílios e olhar */}
+          <path d="M34 56 q6.5 -4.5 12 0 M54 56 q6.5 -4.5 12 0" stroke={INK} strokeWidth="2.8" fill="none" strokeLinecap="round" />
+          <path d="M35 62 l-3 -2.5 M65 62 l3 -2.5" stroke={INK} strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="40.5" cy="61" r="2.7" fill={INK} />
+          <circle cx="59.5" cy="61" r="2.7" fill={INK} />
+          <circle cx="41.4" cy="60" r="0.95" fill="#fff" />
+          <circle cx="60.4" cy="60" r="0.95" fill="#fff" />
+          <path d="M50 61 q3 6 0 9.5" stroke={INK} strokeWidth="2.2" fill="none" strokeLinecap="round" />
+          {/* boca e bochechas */}
+          <path d="M42 78 Q50 73.5 58 78 Q50 85 42 78Z" fill="var(--deck-red)" stroke={INK} strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M45 77.5 Q50 76 55 77.5" stroke="#fff" strokeWidth="1.8" fill="none" opacity="0.7" strokeLinecap="round" />
+          <circle cx="36" cy="71" r="3.8" fill="var(--deck-accent2)" opacity="0.55" />
+          <circle cx="64" cy="71" r="3.8" fill="var(--deck-accent2)" opacity="0.55" />
+          {/* brincos */}
+          <circle cx="29.5" cy="72" r="3.2" fill="var(--deck-accent)" stroke={INK} strokeWidth="2.4" />
+          <circle cx="70.5" cy="72" r="3.2" fill="var(--deck-accent)" stroke={INK} strokeWidth="2.4" />
+          {/* leque com o naipe */}
+          <path d="M78 150 L70 116 A20 20 0 0 1 96 122 Z" fill="var(--deck-face)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+          <path d="M78 150 L82 120 M78 150 L90 126" stroke={INK} strokeWidth="1.8" opacity="0.4" />
+          <text x="84" y="132" textAnchor="middle" fontSize="12" fontWeight="900" fill={ink}>{glyph}</text>
         </>
       )}
 
       {!isK && !isQ && (
         <>
+          {/* chapéu do Valete com pluma */}
           <path
-            d="M50 40 C34 40 22 30 18 12 C30 20 40 18 46 8 C44 2 47 -2 50 -2 C53 -2 56 2 54 8 C60 18 70 20 82 12 C78 30 66 40 50 40Z"
+            d="M50 44 C33 44 20 33 15 14 C28 23 39 21 45 10 C43 3 46 -1 50 -1 C54 -1 57 3 55 10 C61 21 72 23 85 14 C80 33 67 44 50 44Z"
             fill="var(--deck-accent2)"
             stroke={INK}
-            strokeWidth="3.5"
+            strokeWidth="3.6"
             strokeLinejoin="round"
-            transform="translate(0 6)"
+            transform="translate(0 8)"
           />
-          <circle cx="17" cy="17" r="5.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-          <circle cx="50" cy="3" r="5.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-          <circle cx="83" cy="17" r="5.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-          <rect x="32" y="42" width="36" height="7" rx="3.5" fill="var(--deck-dark)" stroke={INK} strokeWidth="3" />
-          <path d="M35 56 q6 -4 11 0" stroke={INK} strokeWidth="2.8" fill="none" strokeLinecap="round" />
-          <circle cx="41" cy="59" r="2.4" fill={INK} />
-          <path d="M54 58 q5 3 11 0" stroke={INK} strokeWidth="2.8" fill="none" strokeLinecap="round" />
-          <path d="M50 58 q3 6 0 9" stroke={INK} strokeWidth="2.2" fill="none" strokeLinecap="round" />
-          <path d="M39 71 Q50 82 61 71 Q50 76 39 71Z" fill="#fff" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-          <circle cx="36" cy="66" r="3.2" fill="var(--deck-accent2)" opacity="0.6" />
-          <circle cx="64" cy="66" r="3.2" fill="var(--deck-accent2)" opacity="0.6" />
+          <path d="M50 16 C44 26 42 36 43 46 M62 20 C66 30 67 38 66 46" stroke={INK} strokeWidth="2" fill="none" opacity="0.3" transform="translate(0 8)" />
+          <circle cx="14" cy="21" r="6" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+          <circle cx="50" cy="6" r="6" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+          <circle cx="86" cy="21" r="6" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
+          <rect x="30" y="46" width="40" height="8" rx="4" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.2" />
+          <text x="50" y="53" textAnchor="middle" fontSize="8.5" fontWeight="900" fill="var(--deck-accent)">{glyph}</text>
+          {/* piscada e sorriso */}
+          <path d="M34 60 q6.5 -4.5 12 0" stroke={INK} strokeWidth="3" fill="none" strokeLinecap="round" />
+          <circle cx="40.5" cy="64" r="2.6" fill={INK} />
+          <circle cx="41.4" cy="63" r="0.9" fill="#fff" />
+          <path d="M54 63 q6 3.5 12 0" stroke={INK} strokeWidth="3" fill="none" strokeLinecap="round" />
+          <path d="M50 63 q3.5 6.5 0 10" stroke={INK} strokeWidth="2.4" fill="none" strokeLinecap="round" />
+          <path d="M38 78 Q50 90 62 78 Q50 83.5 38 78Z" fill="#fff" stroke={INK} strokeWidth="2.8" strokeLinejoin="round" />
+          <path d="M45 82.5 v3 M55 82.5 v3" stroke={INK} strokeWidth="1.6" />
+          <circle cx="35" cy="72" r="3.6" fill="var(--deck-accent2)" opacity="0.6" />
+          <circle cx="65" cy="72" r="3.6" fill="var(--deck-accent2)" opacity="0.6" />
+          {/* gola franzida */}
           <path
-            d="M28 90 q5 -8 11 -2 q4 -9 11 -3 q7 -6 11 3 q6 -6 11 2 q-4 8 -12 6 q-10 4 -20 0 q-8 2 -12 -6Z"
+            d="M26 98 q5 -9 12 -2.5 q4.5 -10 12 -3.5 q7.5 -6.5 12 3.5 q7 -6.5 12 2.5 q-4.5 9 -13 7 q-11 4.5 -22 0 q-8.5 2 -13 -7Z"
             fill="var(--deck-face)"
             stroke={INK}
             strokeWidth="3"
@@ -178,29 +302,41 @@ function CourtFigure({ rank, suit, ink }: { rank: number; suit: Suit; ink: strin
 
 function JokerFigure() {
   return (
-    <svg viewBox="0 0 100 120" style={{ width: "100%", height: "100%", display: "block" }} aria-hidden>
-      <path d="M14 118 L30 92 L42 112 L50 90 L58 112 L70 92 L86 118 Z" fill="var(--deck-accent2)" stroke={INK} strokeWidth="3.5" strokeLinejoin="round" />
-      <path d="M30 92 L42 112 L50 90 L44 118 L26 118 Z" fill="var(--deck-accent)" opacity="0.9" />
-      <ellipse cx="50" cy="62" rx="24" ry="30" fill="#fffaf0" stroke={INK} strokeWidth="3.5" />
+    <svg viewBox="0 0 100 132" style={{ width: "100%", height: "100%", display: "block" }} aria-hidden>
+      {/* gola de bobo em pontas */}
+      <path d="M10 132 L28 100 L41 124 L50 98 L59 124 L72 100 L90 132 Z" fill="var(--deck-accent2)" stroke={INK} strokeWidth="3.6" strokeLinejoin="round" />
+      <path d="M28 100 L41 124 L50 98 L43 132 L24 132 Z" fill="var(--deck-accent)" opacity="0.92" />
+      <path d="M72 100 L59 124 L50 98 L57 132 L76 132 Z" fill="var(--deck-dark)" opacity="0.85" />
+      <circle cx="34" cy="120" r="3" fill="#fff" stroke={INK} strokeWidth="2" />
+      <circle cx="66" cy="120" r="3" fill="#fff" stroke={INK} strokeWidth="2" />
+      {/* rosto branco de palhaço da corte */}
+      <ellipse cx="50" cy="68" rx="25" ry="31" fill="#fffaf0" stroke={INK} strokeWidth="3.6" />
+      <path d="M66 46 C72 58 72 78 65 92 C70 76 70 59 66 46Z" fill="#e8ddc8" opacity="0.9" />
+      {/* chapéu de três pontas com guizos */}
       <path
-        d="M50 38 C32 38 18 26 13 6 C27 15 38 13 45 2 C43 -4 46 -8 50 -8 C54 -8 57 -4 55 2 C62 13 73 15 87 6 C82 26 68 38 50 38Z"
+        d="M50 42 C31 42 16 29 11 7 C26 17 38 15 45 3 C43 -3 46 -7 50 -7 C54 -7 57 -3 55 3 C62 15 74 17 89 7 C84 29 69 42 50 42Z"
         fill="var(--deck-accent2)"
         stroke={INK}
-        strokeWidth="3.5"
+        strokeWidth="3.6"
         strokeLinejoin="round"
-        transform="translate(0 10)"
+        transform="translate(0 11)"
       />
-      <circle cx="12" cy="15" r="6" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-      <circle cx="50" cy="1" r="6" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-      <circle cx="88" cy="15" r="6" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" />
-      <rect x="28" y="44" width="44" height="8" rx="4" fill="var(--deck-dark)" stroke={INK} strokeWidth="3" />
-      <text x="38" y="66" textAnchor="middle" fontSize="15" fontWeight="900" fill="var(--deck-dark)">★</text>
-      <text x="62" y="66" textAnchor="middle" fontSize="15" fontWeight="900" fill="var(--deck-red)">★</text>
-      <path d="M50 64 q3.5 7 0 10" stroke={INK} strokeWidth="2.4" fill="none" strokeLinecap="round" />
-      <path d="M34 79 Q50 96 66 79 Q50 86 34 79Z" fill="#fff" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
-      <path d="M43 84 v4 M50 86 v4 M57 84 v4" stroke={INK} strokeWidth="1.8" />
-      <circle cx="33" cy="73" r="4" fill="var(--deck-accent2)" opacity="0.65" />
-      <circle cx="67" cy="73" r="4" fill="var(--deck-accent2)" opacity="0.65" />
+      <path d="M50 20 C44 30 42 40 43 50 M64 24 C68 34 69 42 68 50" stroke={INK} strokeWidth="2" fill="none" opacity="0.3" transform="translate(0 11)" />
+      <circle cx="10" cy="17" r="6.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
+      <circle cx="50" cy="3" r="6.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
+      <circle cx="90" cy="17" r="6.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
+      <path d="M6 19 q4 2 8 0 M46 5 q4 2 8 0 M86 19 q4 2 8 0" stroke={INK} strokeWidth="1.8" fill="none" />
+      <rect x="26" y="48" width="48" height="9" rx="4.5" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.2" />
+      <text x="50" y="55.5" textAnchor="middle" fontSize="9" fontWeight="900" fill="var(--deck-accent)">★ ★ ★</text>
+      {/* olhos de estrela, nariz e sorriso largo */}
+      <text x="38" y="74" textAnchor="middle" fontSize="16" fontWeight="900" fill="var(--deck-dark)">★</text>
+      <text x="62" y="74" textAnchor="middle" fontSize="16" fontWeight="900" fill="var(--deck-red)">★</text>
+      <circle cx="50" cy="79" r="4.6" fill="var(--deck-red)" stroke={INK} strokeWidth="2.6" />
+      <circle cx="48.4" cy="77.4" r="1.4" fill="#fff" opacity="0.9" />
+      <path d="M32 88 Q50 108 68 88 Q50 96 32 88Z" fill="#fff" stroke={INK} strokeWidth="3.2" strokeLinejoin="round" />
+      <path d="M41 94 v4.5 M50 96.5 v4.5 M59 94 v4.5" stroke={INK} strokeWidth="1.9" />
+      <circle cx="31" cy="82" r="4.4" fill="var(--deck-accent2)" opacity="0.65" />
+      <circle cx="69" cy="82" r="4.4" fill="var(--deck-accent2)" opacity="0.65" />
     </svg>
   );
 }
@@ -217,14 +353,16 @@ const cardBase: CSSProperties = {
   WebkitUserSelect: "none",
 };
 
+/** Arco das figuras: moldura de tinta com meio-tom e brilho diagonal. */
 const archStyle: CSSProperties = {
   position: "absolute",
-  inset: "11% 15%",
+  inset: "10.5% 14.5%",
   border: "2.6cqw solid #141414",
-  borderRadius: "46% 46% 10% 10% / 30% 30% 7% 7%",
+  borderRadius: "48% 48% 9% 9% / 30% 30% 6% 6%",
   overflow: "hidden",
   background:
-    "radial-gradient(circle, color-mix(in srgb, var(--deck-accent2) 38%, transparent) 1.3px, transparent 1.8px) 0 0 / 7px 7px, linear-gradient(165deg, var(--deck-face) 0%, var(--deck-face-2) 100%)",
+    "linear-gradient(115deg, rgba(255,255,255,0.5) 0%, rgba(255,255,255,0) 42%), radial-gradient(circle, color-mix(in srgb, var(--deck-accent2) 36%, transparent) 1.3px, transparent 1.8px) 0 0 / 7px 7px, linear-gradient(165deg, var(--deck-face) 0%, var(--deck-face-2) 100%)",
+  boxShadow: "inset 0 0 0 1.4cqw rgba(255,255,255,0.65)",
 };
 
 /** Contorno + relevo dos valores: tinta ao redor, luz no topo e sombra
@@ -236,6 +374,33 @@ const EMBOSS =
 const EMBOSS_SOFT =
   "0.35cqw 0 0 rgba(20,20,20,0.55), -0.35cqw 0 0 rgba(20,20,20,0.55), 0 0.35cqw 0 rgba(20,20,20,0.55), 0 -0.35cqw 0 rgba(20,20,20,0.55), " +
   "-0.45cqw -0.55cqw 0 rgba(255,255,255,0.85), 0.65cqw 0.8cqw 0 rgba(20,20,20,0.22)";
+
+/** Moldura interna fina com cantos ornamentados (frente e verso). */
+function InnerFrame({ light = false }: { light?: boolean }) {
+  const stroke = light ? "rgba(255,255,255,0.8)" : "rgba(20,20,20,0.4)";
+  const corner = (style: CSSProperties) => (
+    <span
+      aria-hidden
+      style={{
+        position: "absolute",
+        width: "7cqw",
+        height: "7cqw",
+        borderColor: stroke,
+        borderStyle: "solid",
+        borderWidth: 0,
+        ...style,
+      }}
+    />
+  );
+  return (
+    <div aria-hidden style={{ position: "absolute", inset: "3.2%", border: `1.1cqw solid ${stroke}`, borderRadius: "6.5cqw", pointerEvents: "none", zIndex: 2 }}>
+      {corner({ top: "-1.1cqw", left: "-1.1cqw", borderTopWidth: "2.2cqw", borderLeftWidth: "2.2cqw", borderTopLeftRadius: "6.5cqw" })}
+      {corner({ top: "-1.1cqw", right: "-1.1cqw", borderTopWidth: "2.2cqw", borderRightWidth: "2.2cqw", borderTopRightRadius: "6.5cqw" })}
+      {corner({ bottom: "-1.1cqw", left: "-1.1cqw", borderBottomWidth: "2.2cqw", borderLeftWidth: "2.2cqw", borderBottomLeftRadius: "6.5cqw" })}
+      {corner({ bottom: "-1.1cqw", right: "-1.1cqw", borderBottomWidth: "2.2cqw", borderRightWidth: "2.2cqw", borderBottomRightRadius: "6.5cqw" })}
+    </div>
+  );
+}
 
 export function CardFace({ card }: { card: CardData }) {
   const ink = inkColor(card);
@@ -266,28 +431,30 @@ export function CardFace({ card }: { card: CardData }) {
   );
   return (
     <div
+      className="rdm-card"
       style={{
         ...cardBase,
         background:
-          "radial-gradient(circle, color-mix(in srgb, #141414 10%, transparent) 1px, transparent 1.5px) 0 0 / 8px 8px, linear-gradient(155deg, var(--deck-face) 0%, var(--deck-face-2) 100%)",
+          "linear-gradient(115deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 38%), radial-gradient(circle, color-mix(in srgb, #141414 9%, transparent) 1px, transparent 1.5px) 0 0 / 8px 8px, linear-gradient(155deg, var(--deck-face) 0%, var(--deck-face-2) 100%)",
         border: "3cqw solid #141414",
-        boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55)",
+        boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55), inset 0 0 0 1.2cqw rgba(255,255,255,0.7)",
         color: ink,
       }}
     >
-      {corner({ top: "4%", left: "5%" })}
-      {corner({ bottom: "4%", right: "5%", transform: "rotate(180deg)" }, true)}
+      <InnerFrame />
+      {corner({ top: "4.5%", left: "5.5%" })}
+      {corner({ bottom: "4.5%", right: "5.5%", transform: "rotate(180deg)" }, true)}
 
       {isJoker && (
         <div style={archStyle}>
-          <div style={{ position: "absolute", inset: "6% 8% 16%" }}>
+          <div style={{ position: "absolute", inset: "4% 7% 15%" }}>
             <JokerFigure />
           </div>
           <div
             className="font-display"
             style={{
-              position: "absolute", left: 0, right: 0, bottom: "4%", textAlign: "center",
-              fontSize: "12.5cqw", letterSpacing: "0.04em", whiteSpace: "nowrap", color: "var(--deck-red)", textShadow: EMBOSS_SOFT,
+              position: "absolute", left: 0, right: 0, bottom: "3.5%", textAlign: "center",
+              fontSize: "12cqw", letterSpacing: "0.05em", whiteSpace: "nowrap", color: "var(--deck-red)", textShadow: EMBOSS_SOFT,
             }}
           >
             CORINGA
@@ -298,11 +465,34 @@ export function CardFace({ card }: { card: CardData }) {
       {isAce && card.suit && (
         <div style={archStyle}>
           <svg viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
-            <path d="M62 6 L30 62 H46 L38 104 L78 44 H58 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" strokeLinejoin="round" opacity="0.95" />
-            <path d="M0 118 Q16 104 32 116 T64 116 T100 110 V140 H0 Z" fill="var(--deck-accent2)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+            {/* raios do medalhão */}
+            {Array.from({ length: 12 }).map((_, i) => {
+              const a = (i * Math.PI) / 6;
+              return (
+                <line
+                  key={i}
+                  x1={50 + Math.cos(a) * 30}
+                  y1={66 + Math.sin(a) * 30}
+                  x2={50 + Math.cos(a) * 44}
+                  y2={66 + Math.sin(a) * 44}
+                  stroke="var(--deck-accent)"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                  opacity="0.85"
+                />
+              );
+            })}
+            <circle cx="50" cy="66" r="31" fill="var(--deck-face)" stroke={INK} strokeWidth="3.2" />
+            <circle cx="50" cy="66" r="26.5" fill="none" stroke="var(--deck-accent2)" strokeWidth="2.4" strokeDasharray="4 4" />
+            <path d="M0 120 Q16 106 32 118 T64 118 T100 112 V140 H0 Z" fill="var(--deck-accent2)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+            <path d="M10 130 q6 -6 12 0 M40 133 q6 -6 12 0 M70 130 q6 -6 12 0" fill="none" stroke={INK} strokeWidth="2.4" strokeLinecap="round" opacity="0.6" />
           </svg>
-          <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", paddingBottom: "12%" }}>
-            <span style={{ fontSize: "62cqw", lineHeight: 1, textShadow: EMBOSS_SOFT }}>
+          {/* coroa sobre o medalhão */}
+          <div style={{ position: "absolute", top: "5%", left: "50%", transform: "translateX(-50%) rotate(-4deg)", width: "46%" }}>
+            <CrownMark size={60} color="var(--deck-accent)" style={{ width: "100%", height: "auto" }} />
+          </div>
+          <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", paddingTop: "16%", paddingBottom: "14%" }}>
+            <span style={{ fontSize: "52cqw", lineHeight: 1, textShadow: EMBOSS_SOFT }}>
               {SUIT_GLYPH[card.suit]}
             </span>
           </div>
@@ -311,7 +501,7 @@ export function CardFace({ card }: { card: CardData }) {
 
       {isFace && card.suit && (
         <div style={archStyle}>
-          <div style={{ position: "absolute", inset: "3% 6% 0" }}>
+          <div style={{ position: "absolute", inset: "2.5% 5% 0" }}>
             <CourtFigure rank={card.rank} suit={card.suit} ink={ink} />
           </div>
         </div>
@@ -319,6 +509,16 @@ export function CardFace({ card }: { card: CardData }) {
 
       {!isJoker && !isAce && !isFace && card.suit && (
         <>
+          {/* marca d'água central discreta */}
+          <div
+            aria-hidden
+            style={{
+              position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
+              fontSize: "58cqw", lineHeight: 1, opacity: 0.07, pointerEvents: "none",
+            }}
+          >
+            {SUIT_GLYPH[card.suit]}
+          </div>
           {(PIPS[card.rank] ?? []).map(([x, y, flipped], i) => (
             <div
               key={i}
@@ -344,57 +544,84 @@ export function CardFace({ card }: { card: CardData }) {
 export function CardBack() {
   return (
     <div
+      className="rdm-card"
       style={{
         ...cardBase,
-        background: "var(--deck-back)",
+        background:
+          "linear-gradient(115deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0) 40%), linear-gradient(160deg, var(--deck-back) 0%, var(--deck-back-2, var(--deck-back)) 100%)",
         border: "3cqw solid #141414",
-        boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55)",
+        boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55), inset 0 0 0 1.2cqw rgba(255,255,255,0.55)",
       }}
     >
       <svg viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
         {/* meio-tom */}
         {Array.from({ length: 7 }).map((_, r) =>
           Array.from({ length: 5 }).map((_, c) => (
-            <circle key={`${r}-${c}`} cx={10 + c * 20 + (r % 2) * 10} cy={10 + r * 19} r="1.6" fill="#ffffff" opacity="0.28" />
+            <circle key={`${r}-${c}`} cx={10 + c * 20 + (r % 2) * 10} cy={10 + r * 19} r="1.6" fill="#ffffff" opacity="0.26" />
           )),
         )}
         {/* raios */}
-        <path d="M30 4 L8 44 H19 L13 70 L40 28 H27 Z" fill="var(--deck-bolt)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
-        <path d="M84 10 L68 38 H76 L71 56 L92 24 H82 Z" fill="var(--deck-bolt)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-        {/* barbatana */}
-        <path d="M38 108 C44 76 58 58 82 46 C72 70 72 90 80 108 Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.5" strokeLinejoin="round" />
-        <path d="M52 92 C57 74 66 62 78 54" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.55" />
-        {/* onda rosa */}
+        <path d="M26 2 L6 38 H16 L11 62 L36 24 H24 Z" fill="var(--deck-bolt)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+        <path d="M88 6 L72 32 H80 L75 50 L96 20 H86 Z" fill="var(--deck-bolt)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
+        {/* barbatana do tubarão */}
+        <path d="M34 112 C40 82 54 64 78 52 C68 76 68 94 76 112 Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.5" strokeLinejoin="round" />
+        <path d="M48 96 C53 79 62 67 74 59" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.55" />
+        {/* onda */}
         <path
-          d="M0 112 Q12 98 25 110 T50 110 T75 110 T100 104 V140 H0 Z"
+          d="M0 114 Q12 100 25 112 T50 112 T75 112 T100 106 V140 H0 Z"
           fill="var(--deck-wave)"
           stroke={INK}
           strokeWidth="3.5"
           strokeLinejoin="round"
         />
-        <path d="M8 126 q6 -6 12 0 M38 130 q6 -6 12 0 M68 126 q6 -6 12 0" fill="none" stroke={INK} strokeWidth="2.6" strokeLinecap="round" opacity="0.65" />
-        {/* respingos */}
-        <circle cx="18" cy="86" r="2.2" fill="var(--deck-wave)" stroke={INK} strokeWidth="1.4" />
-        <circle cx="88" cy="76" r="1.8" fill="var(--deck-wave)" stroke={INK} strokeWidth="1.2" />
-        <circle cx="26" cy="66" r="1.5" fill="#ffffff" opacity="0.8" />
+        <path d="M8 128 q6 -6 12 0 M38 132 q6 -6 12 0 M68 128 q6 -6 12 0" fill="none" stroke={INK} strokeWidth="2.6" strokeLinecap="round" opacity="0.6" />
+        <circle cx="16" cy="88" r="2.2" fill="var(--deck-wave)" stroke={INK} strokeWidth="1.4" />
+        <circle cx="90" cy="78" r="1.8" fill="var(--deck-wave)" stroke={INK} strokeWidth="1.2" />
       </svg>
+
+      {/* Emblema central: coroa + nome em duas linhas, sempre inteiro
+          dentro da moldura (largura travada em % da carta). */}
       <div
-        className="font-display"
         style={{
-          position: "absolute", left: 0, right: 0, top: "52%", textAlign: "center",
-          fontSize: "12cqw", letterSpacing: "0.02em", whiteSpace: "nowrap",
-          color: "#ffffff", textShadow: "1.2cqw 1.2cqw 0 #141414",
+          position: "absolute", left: "9%", right: "9%", top: "13%",
+          display: "flex", flexDirection: "column", alignItems: "center",
+          textAlign: "center", pointerEvents: "none",
         }}
       >
-        REI DO MONTE
+        <div style={{ width: "52%", transform: "rotate(-3deg)" }}>
+          <CrownMark size={64} color="var(--deck-bolt)" style={{ width: "100%", height: "auto" }} />
+        </div>
+        <div
+          className="font-display"
+          style={{
+            marginTop: "2cqw", fontSize: "16.5cqw", lineHeight: 1.02, letterSpacing: "0.06em",
+            whiteSpace: "nowrap", color: "#ffffff",
+            textShadow: "0.9cqw 0.9cqw 0 #141414, -0.4cqw -0.4cqw 0 rgba(20,20,20,0.85), 0.4cqw -0.4cqw 0 rgba(20,20,20,0.85), -0.4cqw 0.4cqw 0 rgba(20,20,20,0.85)",
+          }}
+        >
+          REI
+        </div>
+        <div
+          className="font-display"
+          style={{
+            fontSize: "11.5cqw", lineHeight: 1.05, letterSpacing: "0.14em",
+            whiteSpace: "nowrap", color: "#ffffff",
+            textShadow: "0.8cqw 0.8cqw 0 #141414, -0.35cqw -0.35cqw 0 rgba(20,20,20,0.85), 0.35cqw -0.35cqw 0 rgba(20,20,20,0.85), -0.35cqw 0.35cqw 0 rgba(20,20,20,0.85)",
+          }}
+        >
+          DO MONTE
+        </div>
+        <div aria-hidden style={{ marginTop: "2.5cqw", fontSize: "8.5cqw", letterSpacing: "0.35em", color: "#ffffff", opacity: 0.92, textShadow: "0.5cqw 0.5cqw 0 rgba(20,20,20,0.8)" }}>
+          ♠♥♦♣
+        </div>
       </div>
-      <div style={{ position: "absolute", inset: "4.5%", border: "1.8cqw solid rgba(255,255,255,0.75)", borderRadius: "6cqw", pointerEvents: "none" }} />
+      <InnerFrame light />
     </div>
   );
 }
 
 /** Sized wrapper: card scales with its width via container-query units. */
-export function SizedCard({ width, children, style }: { width: number; children: React.ReactNode; style?: CSSProperties }) {
+export function SizedCard({ width, children, style }: { width: number; children: ReactNode; style?: CSSProperties }) {
   return (
     <div style={{ width, flexShrink: 0, containerType: "inline-size", ...style }}>{children}</div>
   );

@@ -104,7 +104,7 @@ const THEME_META: { id: ThemeId; name: string; short: string; desc: string }[] =
   { id: "marmore", name: "Rosa Elétrico", short: "Rosa", desc: "Rosa chapado com azul e amarelo" },
   { id: "taverna", name: "Raio Amarelo", short: "Raio", desc: "Amarelo chapado, rosa e tinta preta" },
   { id: "neon", name: "Noite Pop", short: "Noite", desc: "Azul-marinho, rosa e amarelo" },
-  { id: "pergaminho", name: "Papel Pop", short: "Papel", desc: "Creme de papel com azul e rosa" },
+  { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Tinta preta no papel, hachura e cinzas — sem cor" },
 ];
 /** Textos antigos salvos com emoji viram texto limpo na tela. */
 function cleanEventText(text: string): string {
@@ -183,13 +183,32 @@ export function App() {
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [name, setName] = useState(() => storageGet("rei-nome") ?? "");
   const [homeTheme, setHomeTheme] = useState<ThemeId>("monte");
-  const [themePref, setThemePref] = useState<string>(() => storageGet("rei-tema") ?? "sala");
+  const [themePref, setThemePref] = useState<string>(() => {
+    const saved = storageGet("rei-tema") ?? "sala";
+    return saved === "pergaminho" ? "nanquim" : saved;
+  });
   const [toast, setToast] = useState("");
   const [showRules, setShowRules] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
   const [showScore, setShowScore] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showA11y, setShowA11y] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  // Prévia ao vivo do tema: passar sobre um estilo pinta a tela inteira
+  // nele; só o toque/clique aplica de verdade.
+  const [previewTheme, setPreviewTheme] = useState<ThemeId | null>(null);
+  const [contrastHigh, setContrastHigh] = useState(() => storageGet("rei-contraste") === "alto");
+  const [largeFont, setLargeFont] = useState(() => storageGet("rei-fonte") === "grande");
   const [soundOn, setSoundOn] = useState(soundEnabled());
   const toastTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    document.documentElement.style.fontSize = largeFont ? "18px" : "";
+    storageSet("rei-fonte", largeFont ? "grande" : "normal");
+  }, [largeFont]);
+  useEffect(() => {
+    storageSet("rei-contraste", contrastHigh ? "alto" : "normal");
+  }, [contrastHigh]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -447,15 +466,17 @@ export function App() {
     }
   }, [room]);
 
-  const effectiveTheme: ThemeId =
+  const baseTheme: ThemeId =
     session && room
       ? themePref !== "sala"
         ? (themePref as ThemeId)
         : room.theme
       : homeTheme;
+  const effectiveTheme: ThemeId = previewTheme ?? baseTheme;
 
   const pickTheme = (theme: ThemeId) => {
     sfx.click();
+    setPreviewTheme(null);
     if (session && room) {
       if (room.you.isHost) {
         setThemePref("sala");
@@ -471,6 +492,7 @@ export function App() {
     setShowThemes(false);
   };
   const followRoomTheme = () => {
+    setPreviewTheme(null);
     setThemePref("sala");
     storageSet("rei-tema", "sala");
     setShowThemes(false);
@@ -486,8 +508,8 @@ export function App() {
   // Navegação por teclado/controle nos menus principais (início, lobby,
   // fim de partida e modais): setas/D-pad/analógico movem um foco bem
   // visível, A/Enter confirma, B/Esc volta (fecha modal ou volta ao topo).
-  const menuNavActive = !session || room?.status === "lobby" || room?.status === "finished" || showRules || showThemes || showScore;
-  const modalOpen = showRules || showThemes || showScore;
+  const menuNavActive = !session || room?.status === "lobby" || room?.status === "finished" || showRules || showThemes || showScore || showHelp || showA11y || confirmLeave;
+  const modalOpen = showRules || showThemes || showScore || showHelp || showA11y || confirmLeave;
   useEffect(() => {
     if (!menuNavActive) return;
     const focusables = (): HTMLElement[] =>
@@ -538,8 +560,11 @@ export function App() {
       if (best) setNavFocus(best);
     };
     const back = () => {
-      if (showRules) setShowRules(false);
-      else if (showThemes) setShowThemes(false);
+      if (confirmLeave) setConfirmLeave(false);
+      else if (showHelp) setShowHelp(false);
+      else if (showA11y) setShowA11y(false);
+      else if (showRules) setShowRules(false);
+      else if (showThemes) { setShowThemes(false); setPreviewTheme(null); }
       else if (showScore) setShowScore(false);
       else {
         const els = focusables();
@@ -606,7 +631,7 @@ export function App() {
       document.querySelectorAll(".nav-focused").forEach((n) => n.classList.remove("nav-focused"));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [menuNavActive, modalOpen, showRules, showThemes, showScore]);
+  }, [menuNavActive, modalOpen, showRules, showThemes, showScore, showHelp, showA11y, confirmLeave]);
 
   // Na mesa o jogo é preso à tela: nada de rolagem vazia embaixo.
   const inGame = !!session && !!room && room.status !== "lobby";
@@ -616,6 +641,7 @@ export function App() {
   return (
     <div
       data-theme={effectiveTheme}
+      data-contrast={contrastHigh ? "high" : undefined}
       className={inGame ? "pop-page overflow-hidden" : "pop-page min-h-screen"}
       style={inGame ? { height: "100dvh", overscrollBehavior: "none" } : undefined}
     >
@@ -628,6 +654,8 @@ export function App() {
           theme={homeTheme}
           inviteCode={inviteCode}
           onPickTheme={pickTheme}
+          onPreviewTheme={setPreviewTheme}
+          onA11y={() => setShowA11y(true)}
           onQuick={(bots, decks, turnSeconds, mode) =>
             createRoom.mutate({ maxPlayers: bots + 1, decks, quickBots: bots, turnSeconds, mode })
           }
@@ -643,7 +671,7 @@ export function App() {
       )}
 
       {session && !room && (roomQuery.isPending || reconnecting) && (
-        <main className="relative z-[1] flex min-h-[70vh] flex-col items-center justify-center gap-3 px-6 text-center">
+        <main className="anim-screen-in relative z-[1] flex min-h-[70vh] flex-col items-center justify-center gap-3 px-6 text-center">
           <div className="anim-crown-live">
             <Lightning size={44} />
           </div>
@@ -664,7 +692,7 @@ export function App() {
       )}
 
       {session && roomQuery.isError && !room && !reconnecting && (
-        <main className="relative z-[1] mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
+        <main className="anim-screen-in relative z-[1] mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
           <CrownMark size={72} />
           <p className="font-semibold">{roomQuery.error instanceof Error ? roomQuery.error.message : "Não deu pra entrar na sala."}</p>
           <div className="flex flex-wrap justify-center gap-2.5">
@@ -692,7 +720,7 @@ export function App() {
         <div
           role="status"
           className="comic-chip font-display pointer-events-none fixed bottom-[max(0.6rem,env(safe-area-inset-bottom))] left-1/2 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-1.5 text-sm"
-          style={{ background: "var(--accent)", color: "#141414" }}
+          style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
         >
           Reconectando… sua cadeira está guardada
         </div>
@@ -735,8 +763,8 @@ export function App() {
           }}
           onScore={() => setShowScore(true)}
           onThemes={() => setShowThemes(true)}
-          onRules={() => setShowRules(true)}
-          onLeave={() => leaveRoom.mutate()}
+          onRules={() => setShowHelp(true)}
+          onLeave={() => (room.status === "playing" ? setConfirmLeave(true) : leaveRoom.mutate())}
           onRematch={() => startGame.mutate()}
           onPickNextMode={(mode) => configure.mutate({ mode })}
           finishedBusy={startGame.isPending || configure.isPending || leaveRoom.isPending}
@@ -747,15 +775,42 @@ export function App() {
       )}
 
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
+      {showHelp && room && (
+        <HelpModal
+          room={room}
+          onRules={() => { setShowHelp(false); setShowRules(true); }}
+          onA11y={() => { setShowHelp(false); setShowA11y(true); }}
+          onClose={() => setShowHelp(false)}
+        />
+      )}
+      {showA11y && (
+        <A11yModal
+          contrastHigh={contrastHigh}
+          largeFont={largeFont}
+          onContrast={setContrastHigh}
+          onLargeFont={setLargeFont}
+          onClose={() => setShowA11y(false)}
+        />
+      )}
+      {confirmLeave && room && (
+        <ConfirmLeaveModal
+          spectating={room.you.spectating}
+          busy={leaveRoom.isPending}
+          onCancel={() => setConfirmLeave(false)}
+          onConfirm={() => { setConfirmLeave(false); leaveRoom.mutate(); }}
+        />
+      )}
       {showThemes && (
         <ThemeModal
-          current={effectiveTheme}
+          current={baseTheme}
+          preview={previewTheme}
+          onPreview={setPreviewTheme}
           inRoom={!!session}
           isHost={room?.you.isHost ?? false}
           followingRoom={themePref === "sala"}
           onPick={pickTheme}
           onFollowRoom={followRoomTheme}
-          onClose={() => setShowThemes(false)}
+          onClose={() => { setShowThemes(false); setPreviewTheme(null); }}
         />
       )}
       {showScore && room && (
@@ -780,7 +835,7 @@ export function App() {
 
 /* ---------------- Ícones ---------------- */
 
-type IconName = "trophy" | "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share";
+type IconName = "trophy" | "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share" | "a11y";
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const common = {
@@ -844,6 +899,14 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
           <circle cx="17.5" cy="5.5" r="2.6" />
           <circle cx="17.5" cy="18.5" r="2.6" />
           <path d="m8.3 10.8 6.9-4M8.3 13.2l6.9 4" />
+        </svg>
+      );
+    case "a11y":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="4.6" r="1.9" fill="currentColor" stroke="none" />
+          <path d="M4 9.2c2.7.7 5.3 1 8 1s5.3-.3 8-1" />
+          <path d="M12 10.2v4.3l-2.6 6M12 14.5l2.6 6" />
         </svg>
       );
     case "check":
@@ -915,7 +978,7 @@ function ModeArt({ mode }: { mode: GameMode }) {
           {card(null, 15, 38)}
           <span
             className="font-display absolute -right-1 -top-2 rounded-full px-1.5 py-0.5 text-[11px] leading-none"
-            style={{ background: "var(--accent)", color: "#141414", border: "2px solid var(--ink-line)" }}
+            style={{ background: "var(--accent)", color: "var(--accent-ink)", border: "2px solid var(--ink-line)" }}
           >
             ×2
           </span>
@@ -975,7 +1038,7 @@ function ModeCards(props: {
   if (props.compact) {
     return (
       <div>
-        <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label={props.label ?? "Modo de jogo"}>
+        <div className="grid grid-cols-4 gap-2 lg:grid-cols-7" role="radiogroup" aria-label={props.label ?? "Modo de jogo"}>
           {MODE_META.map((m) => {
             const selected = props.value === m.id;
             return (
@@ -988,7 +1051,7 @@ function ModeCards(props: {
                 disabled={props.disabled}
                 onClick={() => props.onChange(m.id)}
                 className={`comic-panel relative px-1.5 pb-2 pt-2 text-center transition-transform active:scale-[0.98] disabled:cursor-default ${
-                  m.id === "campeonato" ? "col-span-2" : ""
+                  m.id === "campeonato" ? "col-span-2 lg:col-span-1" : ""
                 }`}
                 style={{
                   ...(selected
@@ -997,19 +1060,19 @@ function ModeCards(props: {
                   opacity: props.disabled && !selected ? 0.55 : 1,
                 }}
               >
-                <span className="flex h-[44px] items-center justify-center">
-                  <span style={{ transform: "scale(0.88)" }}>
+                <span className="flex h-[38px] items-center justify-center">
+                  <span style={{ transform: "scale(0.78)" }}>
                     <ModeArt mode={m.id} />
                   </span>
                 </span>
-                <span className="font-display mt-1 flex min-h-[26px] items-start justify-center text-[11px] leading-tight">
+                <span className="font-display mt-0.5 flex min-h-[22px] items-start justify-center text-[11px] leading-tight">
                   {m.short}
                 </span>
                 {selected && (
                   <span
                     aria-hidden
                     className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full"
-                    style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "#141414" }}
+                    style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "var(--accent-ink)" }}
                   >
                     <Icon name="check" size={12} />
                   </span>
@@ -1059,7 +1122,7 @@ function ModeCards(props: {
                 <span
                   aria-hidden
                   className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full"
-                  style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "#141414" }}
+                  style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "var(--accent-ink)" }}
                 >
                   <Icon name="check" size={14} />
                 </span>
@@ -1086,6 +1149,8 @@ function Home(props: {
   theme: ThemeId;
   inviteCode: string;
   onPickTheme: (t: ThemeId) => void;
+  onPreviewTheme: (t: ThemeId | null) => void;
+  onA11y: () => void;
   onQuick: (bots: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode) => void;
   onCreate: (maxPlayers: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode) => void;
   onJoin: (code: string) => void;
@@ -1132,12 +1197,15 @@ function Home(props: {
   const effectiveDecks = mode === "curta" ? 1 : decks;
 
   return (
-    <main className="relative z-[1] mx-auto flex min-h-[100dvh] w-full max-w-[1440px] flex-col px-4 pb-safe pt-4 sm:px-6 lg:px-10 xl:px-14">
+    <main className="anim-screen-in relative z-[1] mx-auto flex min-h-[100dvh] w-full max-w-[1440px] flex-col px-4 pb-safe pt-4 sm:px-6 lg:px-10 xl:px-14">
       {/* topo: ajuda e som */}
       <div className="flex items-center justify-end gap-2">
         <span className="mr-auto hidden text-xs font-black uppercase tracking-wide sm:block" style={{ color: "var(--page-dim)" }}>
           Setas ou controle movem o foco · A confirma · B volta
         </span>
+        <IconBtn label="Acessibilidade" onClick={props.onA11y}>
+          <Icon name="a11y" />
+        </IconBtn>
         <IconBtn label="Como jogar" onClick={props.onRules}>
           <Icon name="help" />
         </IconBtn>
@@ -1149,8 +1217,14 @@ function Home(props: {
       {/* herói: nome de quadrinhos + 3 cartas grandes em leque */}
       <section className="grid items-center gap-2 lg:grid-cols-[1.15fr_1fr] lg:gap-6" aria-label="Rei do Monte">
         <div className="text-center lg:text-left">
-          <h1 className="font-display title-pop text-[44px] leading-[0.95] sm:text-6xl lg:text-7xl xl:text-8xl">
-            Rei do
+          <h1 className="font-display title-pop pt-[0.42em] text-[44px] leading-[0.95] sm:text-6xl lg:text-7xl xl:text-8xl">
+            <span className="relative inline-block">
+              Rei
+              <span aria-hidden className="absolute -top-[0.52em] left-[0.08em] block" style={{ width: "0.95em", transform: "rotate(-9deg)" }}>
+                <CrownMark size={64} style={{ width: "100%", height: "auto" }} />
+              </span>
+            </span>{" "}
+            do
             <br />
             Monte
           </h1>
@@ -1350,7 +1424,11 @@ function Home(props: {
               key={t.id}
               type="button"
               onClick={() => props.onPickTheme(t.id)}
-              aria-label={`Estilo ${t.name}`}
+              onMouseEnter={() => props.onPreviewTheme(t.id)}
+              onMouseLeave={() => props.onPreviewTheme(null)}
+              onFocus={() => props.onPreviewTheme(t.id)}
+              onBlur={() => props.onPreviewTheme(null)}
+              aria-label={`Estilo ${t.name} (passe sobre ele para pré-visualizar)`}
               aria-pressed={props.theme === t.id}
               className="comic-panel relative flex flex-col items-center px-1 pb-1.5 pt-2 transition-transform active:scale-[0.97]"
               style={
@@ -1365,7 +1443,7 @@ function Home(props: {
                 <span
                   aria-hidden
                   className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full"
-                  style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "#141414" }}
+                  style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "var(--accent-ink)" }}
                 >
                   <Icon name="check" size={12} />
                 </span>
@@ -1406,7 +1484,7 @@ function RitmoPicker(props: { value: TurnSeconds; onChange: (v: TurnSeconds) => 
             style={{
               border: "2.5px solid var(--ink-line)",
               background: props.value === o.value ? "var(--ink-line)" : "#ffffff",
-              color: props.value === o.value ? "var(--accent)" : "var(--panel-ink)",
+              color: props.value === o.value ? "var(--on-ink)" : "var(--panel-ink)",
             }}
           >
             {o.label}
@@ -1476,6 +1554,8 @@ function DeckPreview({ theme, width }: { theme: ThemeId; width: number }) {
 
 function ThemeModal(props: {
   current: ThemeId;
+  preview: ThemeId | null;
+  onPreview: (t: ThemeId | null) => void;
   inRoom: boolean;
   isHost: boolean;
   followingRoom: boolean;
@@ -1483,15 +1563,40 @@ function ThemeModal(props: {
   onFollowRoom: () => void;
   onClose: () => void;
 }) {
+  const shown = props.preview ?? props.current;
   return (
     <Modal title="Estilo do jogo" onClose={props.onClose}>
       <p className="mb-3 text-sm font-medium" style={{ color: "var(--muted)" }}>
+        Passe o mouse, o dedo ou o foco sobre um estilo para ver a tela inteira nele — toque para aplicar.{" "}
         {props.inRoom
           ? props.isHost
             ? "Como dono da sala, seu estilo vale pra mesa toda. Cada amigo ainda pode escolher o próprio."
             : "Escolha o seu estilo — só muda na sua tela."
           : "Escolha o estilo da sua próxima partida."}
       </p>
+      {/* prévia ao vivo: mini-mesa no estilo em foco */}
+      <div
+        data-theme={shown}
+        aria-hidden
+        className="mb-3 overflow-hidden rounded-2xl"
+        style={{ border: "3px solid var(--ink-line)", background: "var(--page)", transition: "background 0.2s ease" }}
+      >
+        <div className="flex items-center justify-between px-3 pt-2">
+          <span className="font-display title-pop text-lg">{THEME_META.find((t) => t.id === shown)?.name}</span>
+          <CrownMark size={30} />
+        </div>
+        <div className="table-felt mx-3 mb-3 mt-1 flex items-end justify-center gap-2 rounded-2xl px-3 py-2.5">
+          <SizedCard width={44}><CardBack /></SizedCard>
+          <SizedCard width={52}><CardFace card={{ id: "prev-k", suit: "spades", rank: 13 }} /></SizedCard>
+          <SizedCard width={44}><CardFace card={{ id: "prev-joker", suit: null, rank: 15 }} /></SizedCard>
+          <span
+            className="font-display ml-1 rounded-full px-3 py-1.5 text-sm uppercase"
+            style={{ background: "var(--accent)", color: "var(--accent-ink)", border: "2.5px solid var(--ink-line)" }}
+          >
+            Jogar
+          </span>
+        </div>
+      </div>
       {props.inRoom && !props.isHost && (
         <button
           type="button"
@@ -1509,7 +1614,11 @@ function ThemeModal(props: {
             key={t.id}
             type="button"
             onClick={() => props.onPick(t.id)}
-            aria-label={`Estilo ${t.name}`}
+            onMouseEnter={() => props.onPreview(t.id)}
+            onMouseLeave={() => props.onPreview(null)}
+            onFocus={() => props.onPreview(t.id)}
+            onBlur={() => props.onPreview(null)}
+            aria-label={`Estilo ${t.name} (passe sobre ele para pré-visualizar)`}
             aria-pressed={props.current === t.id}
             className="relative rounded-2xl p-3 text-left transition-transform active:scale-[0.98]"
             style={{
@@ -1525,7 +1634,7 @@ function ThemeModal(props: {
               <span
                 aria-hidden
                 className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full"
-                style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "#141414" }}
+                style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "var(--accent-ink)" }}
               >
                 <Icon name="check" size={14} />
               </span>
@@ -1570,7 +1679,7 @@ function Lobby(props: {
     }
   };
   return (
-    <main className="relative z-[1] mx-auto w-full max-w-xl px-4 pb-10 pt-6 lg:max-w-3xl">
+    <main className="anim-screen-in relative z-[1] mx-auto w-full max-w-xl px-4 pb-10 pt-6 lg:max-w-3xl">
       <div className="flex flex-col items-center text-center">
         <CrownMark size={64} />
         <h1 className="font-display title-pop mt-2 -rotate-1 text-4xl lg:text-5xl">Sala de espera</h1>
@@ -1626,7 +1735,7 @@ function Lobby(props: {
                     className="ml-2 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
                     style={{
                       background: idx % 2 === 0 ? "var(--accent)" : "var(--accent2)",
-                      color: idx % 2 === 0 ? "#141414" : "#ffffff",
+                      color: idx % 2 === 0 ? "var(--accent-ink)" : "#ffffff",
                       border: "2px solid var(--ink-line)",
                     }}
                   >
@@ -2145,8 +2254,73 @@ function Table(props: {
   // Arraste da mão: mesa destaca como alvo enquanto a carta está no ar.
   const [dragState, setDragState] = useState<{ active: boolean; over: boolean }>({ active: false, over: false });
 
+  /* ---- Carta dos outros voando até a mesa ----
+     Quando um adversário (humano ou robô) joga — inclusive compra
+     forçada e coringa — a carta sai do lugar dele (chip do jogador),
+     vira no ar e pousa no lugar dela na vaza. Rápida (380ms) pra não
+     atrasar o ritmo; a carta real fica escondida até o pouso. */
+  interface OppFly {
+    key: string;
+    card: CardData;
+    fromX: number;
+    fromY: number;
+    toX: number;
+    toY: number;
+    w: number;
+    delay: number;
+    tilt: number;
+  }
+  const [oppFly, setOppFly] = useState<OppFly[]>([]);
+  const [oppFlyActive, setOppFlyActive] = useState(false);
+  const seenPlayIds = useRef<Set<string> | null>(null);
+  const oppFlyTimers = useRef<number[]>([]);
+  useEffect(() => () => oppFlyTimers.current.forEach((t) => window.clearTimeout(t)), []);
+  const trickIdsKey = room.trick.map((t) => t.card.id).join(",");
+  useLayoutEffect(() => {
+    const currentIds = new Set(room.trick.map((t) => t.card.id));
+    if (seenPlayIds.current === null) {
+      seenPlayIds.current = currentIds;
+      return;
+    }
+    const fresh = room.trick.filter(
+      (t) => !seenPlayIds.current?.has(t.card.id) && t.playerId !== room.you.playerId,
+    );
+    seenPlayIds.current = currentIds;
+    if (fresh.length === 0 || reducedMotion() || room.status !== "playing") return;
+    const flies: OppFly[] = [];
+    fresh.forEach((play, i) => {
+      const seat = rootRef.current
+        ?.querySelector<HTMLElement>(`[data-seat="${play.playerId}"]`)
+        ?.getBoundingClientRect();
+      const target = trickCardEls.current.get(play.card.id)?.getBoundingClientRect();
+      if (!seat || !target || target.width === 0) return;
+      flies.push({
+        key: play.card.id,
+        card: play.card,
+        fromX: seat.left + seat.width / 2,
+        fromY: seat.top + seat.height / 2,
+        toX: target.left + target.width / 2,
+        toY: target.top + target.height / 2,
+        w: target.width,
+        delay: i * 70,
+        tilt: i % 2 === 0 ? -7 : 7,
+      });
+    });
+    if (flies.length === 0) return;
+    setOppFly((prev) => [...prev.filter((f) => !flies.some((n) => n.key === f.key)), ...flies]);
+    setOppFlyActive(false);
+    sfx.flip();
+    requestAnimationFrame(() => requestAnimationFrame(() => setOppFlyActive(true)));
+    const t = window.setTimeout(() => {
+      setOppFly((prev) => prev.filter((f) => !flies.some((n) => n.key === f.key)));
+    }, 460 + flies.length * 70);
+    oppFlyTimers.current.push(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trickIdsKey]);
+  const flyingIds = new Set(oppFly.map((f) => f.key));
+
   return (
-    <div ref={rootRef} className="relative z-[1] mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-2 pb-safe sm:px-4 lg:max-w-6xl lg:px-6 xl:max-w-[88rem]">
+    <div ref={rootRef} className="anim-screen-in relative z-[1] mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-2 pb-safe sm:px-4 lg:max-w-6xl lg:px-6 xl:max-w-[88rem]">
       {/* topo */}
       <header className="flex items-center gap-1 pb-1 pt-2.5 sm:gap-1.5">
         <button
@@ -2246,7 +2420,7 @@ function Table(props: {
             className="anim-drop-hint font-display absolute left-1/2 top-2.5 z-20 whitespace-nowrap rounded-full px-3.5 py-1 text-sm uppercase tracking-wide"
             style={{
               background: dragState.over ? "var(--accent)" : "#ffffff",
-              color: "#141414",
+              color: dragState.over ? "var(--accent-ink)" : "#141414",
               border: "2.5px solid var(--ink-line)",
               boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
             }}
@@ -2277,7 +2451,7 @@ function Table(props: {
             className="anim-pot-alert font-display absolute left-1/2 top-2.5 z-20 max-w-[92%] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] uppercase tracking-wide sm:text-sm"
             style={{
               background: "var(--accent)",
-              color: "#141414",
+              color: "var(--accent-ink)",
               border: "2.5px solid var(--ink-line)",
               boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
               transform: "translateX(-50%)",
@@ -2321,8 +2495,25 @@ function Table(props: {
           <span className="comic-chip rounded-full px-2 py-0.5 text-xs font-black">{room.deckCount}</span>
         </div>
 
+        {/* naipe gigante no centro da mesa durante a vaza */}
+        {room.status === "playing" && room.trick.length > 0 && (
+          <span
+            key={`${room.trickNumber}-${room.ledSuit ?? "coringa"}`}
+            aria-hidden
+            className="anim-suit-pop font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
+            style={{
+              fontSize: "clamp(130px, 36vmin, 270px)",
+              color: "var(--deck-bolt)",
+              opacity: 0.34,
+              textShadow: "4px 4px 0 rgba(20,20,20,0.55)",
+              transform: "translate(-50%, -50%)",
+            }}
+          >
+            {room.ledSuit ? SUIT_GLYPH[room.ledSuit] : "★"}
+          </span>
+        )}
         {/* cartas da vaza */}
-        <div className="absolute inset-0 flex items-center justify-center px-14 pb-4 pt-4">
+        <div className="absolute inset-0 z-[5] flex items-center justify-center px-14 pb-4 pt-4">
           {room.trick.length === 0 ? (
             <div className="flex flex-col items-center text-center">
               <CrownMark size={52} />
@@ -2352,7 +2543,11 @@ function Table(props: {
                 const winning = topIds.has(play.card.id);
                 const w = room.trick.length >= 5 ? 54 : room.trick.length >= 4 ? 62 : 72;
                 return (
-                  <figure key={play.card.id} className="anim-card-in flex flex-col items-center gap-1" style={{ width: w }}>
+                  <figure
+                    key={play.card.id}
+                    className="anim-card-in flex flex-col items-center gap-1"
+                    style={{ width: w, visibility: flyingIds.has(play.card.id) ? "hidden" : undefined }}
+                  >
                     <div
                       ref={(el) => {
                         if (el) trickCardEls.current.set(play.card.id, el);
@@ -2376,7 +2571,7 @@ function Table(props: {
                         width: "calc(100% + 10px)",
                         fontSize: winning && tiedTop ? 9 : 11,
                         background: winning ? "var(--accent)" : "#ffffff",
-                        color: "#141414",
+                        color: winning ? "var(--accent-ink)" : "#141414",
                         border: "2px solid var(--ink-line)",
                       }}
                     >
@@ -2490,7 +2685,7 @@ function Table(props: {
           role="status"
           style={{
             background: myTurn ? "var(--accent)" : "#ffffff",
-            color: "#141414",
+            color: myTurn ? "var(--accent-ink)" : "#141414",
             border: "2.5px solid var(--ink-line)",
             boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
           }}
@@ -2592,6 +2787,35 @@ function Table(props: {
         />
       )}
 
+      {/* cartas dos outros voando do lugar deles até a mesa, virando no ar */}
+      {oppFly.length > 0 && (
+        <div aria-hidden className="pointer-events-none fixed inset-0 z-[63]" style={{ perspective: 750 }}>
+          {oppFly.map((f) => (
+            <div
+              key={f.key}
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                width: f.w,
+                lineHeight: 0,
+                transformStyle: "preserve-3d",
+                filter: "drop-shadow(0 8px 10px rgba(10,10,10,0.35))",
+                transform: oppFlyActive
+                  ? `translate(${f.toX - f.w / 2}px, ${f.toY - (f.w * 1.4) / 2}px) rotate(0deg) rotateY(0deg) scale(1)`
+                  : `translate(${f.fromX - f.w / 2}px, ${f.fromY - (f.w * 1.4) / 2}px) rotate(${f.tilt}deg) rotateY(82deg) scale(0.55)`,
+                opacity: oppFlyActive ? 1 : 0.9,
+                transition: `transform 0.38s cubic-bezier(0.25, 0.75, 0.3, 1) ${f.delay}ms, opacity 0.2s ease ${f.delay}ms`,
+              }}
+            >
+              <SizedCard width={f.w}>
+                <CardFace card={f.card} />
+              </SizedCard>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* cartas da vaza voando até o ganhador (ou pro pote, no empate) */}
       {trickFly && (
         <div aria-hidden className="pointer-events-none fixed inset-0 z-[65]">
@@ -2622,7 +2846,7 @@ function Table(props: {
                 left: trickFly.label.x,
                 top: trickFly.label.y,
                 background: "var(--accent)",
-                color: "#141414",
+                color: "var(--accent-ink)",
                 border: "2.5px solid var(--ink-line)",
                 boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
               }}
@@ -3249,7 +3473,7 @@ function TurnCircle({ remainingS, timePct, urgent, mine }: { remainingS: number 
         width: 46,
         height: 46,
         background: urgent ? "var(--danger)" : mine ? "var(--accent)" : "#ffffff",
-        color: urgent ? "#ffffff" : "#141414",
+        color: urgent ? "#ffffff" : mine ? "var(--accent-ink)" : "#141414",
         border: "3px solid var(--ink-line)",
         boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
       }}
@@ -3299,7 +3523,7 @@ function SeatChip({
       className={`relative flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-0.5 pr-2${receiving ? " anim-seat-pop" : ""}`}
       style={{
         background: isTurn ? "var(--accent)" : "#ffffff",
-        color: "#141414",
+        color: isTurn ? "var(--accent-ink)" : "#141414",
         border: "2.5px solid var(--ink-line)",
         boxShadow: isTurn ? "0 0 0 2px var(--ink-line), 2px 2px 0 rgba(10,10,10,0.8)" : "2px 2px 0 rgba(10,10,10,0.8)",
       }}
@@ -3402,14 +3626,22 @@ function FinishedPanel(props: {
 
   return (
     <div
-      className="pop-page fixed inset-0 z-40 flex flex-col"
+      className="anim-screen-in fixed inset-0 z-[80] flex flex-col overflow-hidden"
       role="dialog"
       aria-label="Fim da partida"
-      style={{ height: "100dvh" }}
+      style={{
+        // Sem a classe pop-page aqui: ela força position:relative e a
+        // tela final vazava sobre a mesa (bug da foto no PC). Fundo
+        // opaco do tema, cobrindo a tela inteira.
+        backgroundColor: "var(--page)",
+        backgroundImage: "radial-gradient(circle, var(--dot) 1.3px, transparent 1.8px)",
+        backgroundSize: "14px 14px",
+        color: "var(--page-ink)",
+      }}
     >
       <LivingBackground />
-      <div className="relative z-[1] min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-5">
-        <div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center lg:max-w-2xl">
+      <div className="relative z-[1] flex min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-4">
+        <div className="m-auto flex w-full max-w-xl flex-col lg:max-w-3xl">
           <div className="relative mx-auto w-fit">
             <div aria-hidden className="absolute -left-8 top-1">
               <Lightning size={20} />
@@ -3417,9 +3649,9 @@ function FinishedPanel(props: {
             <div aria-hidden className="absolute -right-8 top-1">
               <Lightning size={20} />
             </div>
-            <CrownMark size={64} />
+            <CrownMark size={54} />
           </div>
-          <h2 className="font-display title-pop mt-2 break-words text-center text-[32px] uppercase leading-[1.05] sm:text-4xl">
+          <h2 className="font-display title-pop mt-1.5 break-words text-center text-[clamp(26px,5.2vw,42px)] uppercase leading-[1.05]">
             {title}
           </h2>
           <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
@@ -3427,7 +3659,7 @@ function FinishedPanel(props: {
           </p>
 
           <ol
-            className="comic-panel mt-4 divide-y divide-black/10 overflow-hidden text-left"
+            className="comic-panel mt-3 divide-y divide-black/10 overflow-hidden text-left"
             aria-label={champ ? "Placar da partida e tabela do campeonato" : "Placar final"}
           >
             {ranked.map((p, i) => {
@@ -3438,11 +3670,11 @@ function FinishedPanel(props: {
               return (
                 <li
                   key={p.id}
-                  className="flex items-center gap-2.5 px-3.5 py-2"
+                  className="flex items-center gap-2.5 px-3.5 py-1.5"
                   style={highlighted ? { background: "#ffffff" } : undefined}
                 >
                   <span className="font-display w-7 shrink-0 text-center text-lg">{i + 1}º</span>
-                  <Avatar player={p} size={30} />
+                  <Avatar player={p} size={26} />
                   <span className="min-w-0 flex-1 truncate text-base font-bold leading-tight" title={p.name}>
                     {p.name}
                     {p.id === room.you.playerId ? " (você)" : ""}
@@ -3456,7 +3688,7 @@ function FinishedPanel(props: {
                         className="ml-1.5 inline-flex rounded-full px-2 py-0.5 align-middle text-[10px] font-black uppercase tracking-wide"
                         style={{
                           background: p.team === 0 ? "var(--accent)" : "var(--accent2)",
-                          color: p.team === 0 ? "#141414" : "#ffffff",
+                          color: p.team === 0 ? "var(--accent-ink)" : "#ffffff",
                           border: "2px solid var(--ink-line)",
                         }}
                       >
@@ -3491,7 +3723,7 @@ function FinishedPanel(props: {
             </p>
           )}
 
-          <section aria-label="Revanche ou encerrar" className="mt-4">
+          <section aria-label="Revanche ou encerrar" className="mt-3">
             <h3 className="font-display text-center text-2xl uppercase leading-tight">Revanche ou encerrar?</h3>
             <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
               {isHost
@@ -3526,8 +3758,11 @@ function FinishedPanel(props: {
           </section>
         </div>
       </div>
-      <div className="relative z-[1] px-4 pb-safe pt-2">
-        <div className="mx-auto flex w-full max-w-xl gap-2.5 lg:max-w-2xl">
+      <div
+        className="relative z-[2] shrink-0 px-4 pb-safe pt-2.5"
+        style={{ background: "var(--page)", boxShadow: "0 -10px 18px -12px rgba(10,10,10,0.55)" }}
+      >
+        <div className="mx-auto flex w-full max-w-xl gap-2.5 lg:max-w-3xl">
           <button
             type="button"
             data-nav-primary="true"
@@ -3538,7 +3773,7 @@ function FinishedPanel(props: {
                 ? `${rematchLabel} no modo ${modeMeta(nextMode).name}`
                 : `Revanche no modo ${modeMeta(nextMode).name} — aguardando o criador da sala`
             }
-            className="comic-btn font-display min-w-[160px] flex-1 rounded-2xl py-3.5 text-xl uppercase disabled:opacity-60"
+            className="comic-btn font-display min-w-0 flex-1 rounded-2xl px-3 py-3.5 text-lg uppercase disabled:opacity-60 sm:text-xl"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
             {rematchLabel}
@@ -3548,7 +3783,7 @@ function FinishedPanel(props: {
             disabled={props.busy}
             onClick={props.onLeave}
             aria-label="Encerrar e voltar ao início"
-            className="comic-btn font-display flex-1 rounded-2xl py-3.5 text-xl uppercase disabled:opacity-60"
+            className="comic-btn font-display min-w-0 flex-1 rounded-2xl px-3 py-3.5 text-lg uppercase disabled:opacity-60 sm:text-xl"
             style={{ background: "#ffffff", color: "#141414" }}
           >
             Encerrar
@@ -3582,6 +3817,207 @@ function Modal(props: { title: string; onClose: () => void; children: React.Reac
   );
 }
 
+/* ---------------- Ajuda contextual ----------------
+   Explica, com a mesa atual, o que dá pra fazer agora: sua vez ou não,
+   cartas jogáveis, comprar, recolher, coringa, pote e última vaza. */
+
+function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void; onClose: () => void }) {
+  const { room } = props;
+  const myTurn = room.turnId === room.you.playerId && room.status === "playing";
+  const turnPlayer = room.players.find((p) => p.id === room.turnId);
+  const status = statusText(room, myTurn, turnPlayer);
+  const options: string[] = [];
+  const playableCards = room.you.hand.filter((c) => room.you.playableIds.includes(c.id));
+  const jokerPlayable = playableCards.some((c) => c.suit === null);
+  const finalTrick = room.status === "playing" && !!room.zeroedById && room.mode !== "sobrevivencia";
+
+  if (room.status === "finished") {
+    options.push("A partida acabou: quem criou a sala pode pedir a revanche (escolhendo o modo) — ou você pode encerrar e voltar ao início.");
+  } else if (room.you.spectating) {
+    options.push("Você está assistindo esta partida e entra jogando na próxima ou na revanche. Dá pra acompanhar o placar no troféu, no topo da mesa.");
+  } else if (!myTurn) {
+    options.push(
+      turnPlayer
+        ? `Agora é a vez de ${turnPlayer.name}${turnPlayer.isBot ? " (robô)" : ""}. Você joga quando o relógio circular aparecer sobre o seu nome.`
+        : "Aguardando a próxima jogada.",
+    );
+    if (room.ledSuit) options.push(`O naipe da vaza é ${SUIT_NAME[room.ledSuit]} ${SUIT_GLYPH[room.ledSuit]} — já vá separando uma carta desse naipe (ou um coringa).`);
+    if (room.potCount > 0) options.push(`Tem pote acumulado de ${room.potCount} cartas: quem levar a vaza fica com tudo.`);
+  } else {
+    if (room.you.forcedCardId) {
+      const forced = room.you.hand.find((c) => c.id === room.you.forcedCardId);
+      options.push(`Você comprou até achar o naipe: jogue a carta destacada${forced ? ` (${cardName(forced)})` : ""} — ela é obrigatória.`);
+    } else if (room.trick.length === 0) {
+      options.push(
+        room.potCount > 0
+          ? `Você abre a vaza e pode trocar o naipe: quem levar fica com o pote de ${room.potCount} cartas + as cartas da vaza. Abrir forte ajuda a garantir.`
+          : "Você abre a vaza: qualquer carta vale e ela define o naipe que os outros são obrigados a seguir.",
+      );
+      if (playableCards.length > 0) options.push(`Na sua mão: ${playableCards.map(cardName).join(", ")}.`);
+    } else if (room.ledSuit === null) {
+      options.push("Um coringa abriu a vaza: a primeira carta com naipe define o naipe. O coringa continua sendo a carta mais forte da mesa.");
+      if (playableCards.length > 0) options.push(`Você pode jogar: ${playableCards.map(cardName).join(", ")}.`);
+    } else {
+      const suit = SUIT_NAME[room.ledSuit];
+      if (room.you.canCollect) {
+        options.push(`O baralho acabou e você não tem ${suit}: toque em Recolher vaza para somar as cartas da mesa${room.potCount > 0 ? " e do pote" : ""} e abrir outra vaza com outro naipe.`);
+      }
+      if (room.you.canDraw) {
+        options.push(`Você não tem ${suit} na mão: toque em Comprar até achar (ou no baralho) — você compra até vir ${suit} e é obrigado a jogar essa carta. As outras compradas ficam na sua mão.`);
+      }
+      const suitCards = playableCards.filter((c) => c.suit === room.ledSuit);
+      if (suitCards.length > 0) {
+        options.push(`Você tem ${suit}: pode jogar ${suitCards.map(cardName).join(", ")}. A maior carta do naipe leva a vaza — empatar na maior manda tudo pro pote.`);
+      }
+      if (jokerPlayable) {
+        options.push("Seu coringa é opcional e o mais forte da vaza: gaste agora para garantir a mesa ou guarde para um pote maior.");
+      }
+      if (room.mode === "duplas") {
+        const partner = room.players.find((p) => p.id !== room.you.playerId && p.team !== null && p.team === room.players.find((x) => x.id === room.you.playerId)?.team);
+        const partnerPlay = partner ? room.trick.find((t) => t.playerId === partner.id) : undefined;
+        const topRank = Math.max(0, ...room.trick.filter((t) => t.card.suit === room.ledSuit || t.card.suit === null).map((t) => t.card.rank));
+        if (partner && partnerPlay && partnerPlay.card.rank >= topRank) {
+          options.push(`Seu parceiro ${partner.name} já está ganhando a vaza: jogue sua menor carta do naipe e guarde as fortes.`);
+        } else if (partner) {
+          options.push(`Duplas: os pontos são da dupla. Se um adversário está ganhando e você pode tomar, tome com a menor carta que vence.`);
+        }
+      }
+      if (room.potCount > 0) options.push(`Pote acumulado: ${room.potCount} cartas em jogo além desta vaza — vale caprichar.`);
+    }
+    if (finalTrick) options.push("Esta é a última vaza: alguém zerou a mão. Depois que ela resolver, a partida encerra e as cartas restantes nas mãos viram 1 ponto cada pro dono.");
+    options.push(`Você tem até ${room.turnMs / 1000} segundos por jogada — se o tempo estourar, a jogada é automática. Arraste a carta até a mesa ou toque nela para jogar.`);
+  }
+
+  return (
+    <Modal title="O que dá pra fazer agora" onClose={props.onClose}>
+      <p
+        role="status"
+        className="font-display rounded-2xl px-4 py-3 text-center text-base leading-snug"
+        style={{ background: myTurn ? "var(--accent)" : "#ffffff", color: myTurn ? "var(--accent-ink)" : "#141414", border: "2.5px solid var(--ink-line)" }}
+      >
+        {status}
+      </p>
+      <ul className="mt-3 space-y-2">
+        {options.map((text, i) => (
+          <li key={i} className="rounded-2xl p-3.5 text-sm font-medium leading-relaxed" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff", color: "#3d372c" }}>
+            {text}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-4 grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={props.onRules}
+          className="comic-btn font-display rounded-2xl px-4 py-3 text-base uppercase"
+          style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+        >
+          Regras completas
+        </button>
+        <button
+          type="button"
+          onClick={props.onA11y}
+          className="comic-btn font-display rounded-2xl px-4 py-3 text-base uppercase"
+          style={{ background: "#ffffff", color: "#141414" }}
+        >
+          Acessibilidade
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------------- Acessibilidade ---------------- */
+
+function A11yModal(props: {
+  contrastHigh: boolean;
+  largeFont: boolean;
+  onContrast: (v: boolean) => void;
+  onLargeFont: (v: boolean) => void;
+  onClose: () => void;
+}) {
+  const toggle = (
+    label: string,
+    desc: string,
+    value: boolean,
+    onChange: (v: boolean) => void,
+  ) => (
+    <button
+      type="button"
+      aria-pressed={value}
+      aria-label={`${label}: ${value ? "ligado" : "desligado"}`}
+      onClick={() => onChange(!value)}
+      className="flex w-full items-center gap-3 rounded-2xl p-4 text-left"
+      style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="font-display block text-base">{label}</span>
+        <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>{desc}</span>
+      </span>
+      <span
+        aria-hidden
+        className="relative h-8 w-14 shrink-0 rounded-full"
+        style={{ background: value ? "var(--accent)" : "#e7e0cf", border: "2.5px solid var(--ink-line)" }}
+      >
+        <span
+          className="absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full"
+          style={{
+            left: value ? 28 : 4,
+            background: value ? "var(--accent-ink)" : "#ffffff",
+            border: "2.5px solid var(--ink-line)",
+            transition: "left 0.15s ease",
+          }}
+        />
+      </span>
+    </button>
+  );
+  return (
+    <Modal title="Acessibilidade" onClose={props.onClose}>
+      <p className="mb-3 text-sm font-medium" style={{ color: "var(--muted)" }}>
+        Ajustes guardados neste aparelho, valem em todos os estilos — inclusive no Nanquim.
+      </p>
+      <div className="space-y-2.5">
+        {toggle("Contraste reforçado", "Textos mais escuros, molduras e foco mais grossos, sem fundo decorativo atrás do texto.", props.contrastHigh, props.onContrast)}
+        {toggle("Fonte maior", "Aumenta as letras da interface inteira para ler sem esforço.", props.largeFont, props.onLargeFont)}
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------------- Confirmar saída no meio da partida ---------------- */
+
+function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <Modal title="Sair da partida?" onClose={props.onCancel}>
+      <p className="text-sm font-medium leading-relaxed" style={{ color: "#3d372c" }}>
+        {props.spectating
+          ? "Você está assistindo a esta partida. Se sair agora, perde o lugar garantido na próxima partida desta sala."
+          : "A partida está rolando. Se você sair agora, um robô assume o seu lugar e joga por você até o fim — e se você for o último humano, a sala é apagada."}
+      </p>
+      <div className="mt-4 grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          data-nav-primary="true"
+          onClick={props.onCancel}
+          className="comic-btn font-display rounded-2xl px-4 py-3.5 text-lg uppercase"
+          style={{ background: "#ffffff", color: "#141414" }}
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          disabled={props.busy}
+          onClick={props.onConfirm}
+          aria-label="Confirmar: sair da partida"
+          className="comic-btn font-display rounded-2xl px-4 py-3.5 text-lg uppercase disabled:opacity-50"
+          style={{ background: "#d92b3a", color: "#ffffff" }}
+        >
+          {props.busy ? "Saindo…" : "Sair"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 function RulesModal({ onClose }: { onClose: () => void }) {
   const rules: [string, string][] = [
     ["Suas cartas", "Sua mão fica organizada sozinha, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. Passe o dedo de lado sobre a mão para ver cada carta melhor; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a coroa animada no nome e tinge a mesa com a cor dele."],
@@ -3604,6 +4040,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Modo Sobrevivência", "Aqui zerar a mão NÃO encerra a partida: enquanto houver baralho, a compra pós-vaza refaz sua mão. Quando o baralho acaba e você fica sem cartas, está fora e só assiste. Vence quem ficar por último com cartas na mão — o pote pendente fica com o sobrevivente. Se todos zerarem juntos na mesma vaza, a coroa é decidida nos pontos do monte."],
     ["Modo Campeonato da sala", "5 partidas seguidas na mesma sala, regras clássicas, com os pontos de cada partida acumulando numa tabela (vitórias também contam). Quem tiver mais pontos acumulados depois da 5ª partida é o campeão da sala; se o criador da sala escolher Campeonato de novo na revanche, começa um campeonato novo, com a tabela zerada (ele também pode trocar o modo da revanche). O dono pode zerar a tabela no lobby."],
     ["Convidar e reconectar", "No lobby (e tocando no código da sala na mesa) o botão Compartilhar sala manda link + código — pelo WhatsApp, por exemplo. Quem abre o link já cai na tela inicial com o código preenchido. Se a internet cair ou a aba fechar, reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão, e um aviso discreto mostra enquanto reconecta."],
+    ["Estilo, ajuda e acessibilidade", "São cinco estilos visuais — incluindo o Nanquim, em tinta preta e branco com hachura. Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na mesa, o botão de ajuda (?) explica o que dá pra fazer agora, com a sua mão e a vaza atual. Em Acessibilidade dá pra ligar contraste reforçado e fonte maior; os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
     ["Teclado e controle", "Nos menus principais (início, lobby, fim de partida e janelas), as setas do teclado e o D-pad/analógico do controle movem um foco bem visível; Enter ou o botão A confirma, Esc ou o botão B volta."],
   ];
   return (
@@ -3634,7 +4071,7 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
             <div
               key={team}
               className="rounded-2xl px-3 py-2 text-center"
-              style={{ border: "2.5px solid var(--ink-line)", background: team === 0 ? "var(--accent)" : "var(--accent2)", color: team === 0 ? "#141414" : "#ffffff" }}
+              style={{ border: "2.5px solid var(--ink-line)", background: team === 0 ? "var(--accent)" : "var(--accent2)", color: team === 0 ? "var(--accent-ink)" : "#ffffff" }}
             >
               <div className="font-display text-sm uppercase">Dupla {team === 0 ? "A" : "B"}</div>
               <div className="text-xs font-bold">

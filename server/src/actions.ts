@@ -37,6 +37,7 @@ import {
   randId,
   roomCode,
   startGame,
+  themeOf,
   turnMsOf,
   type GameMode,
   type GameState,
@@ -44,7 +45,11 @@ import {
   type ThemeId,
 } from "./game";
 
-const themeSchema = z.enum(["monte", "marmore", "taverna", "neon", "pergaminho"]);
+const themeSchema = z.enum(["monte", "marmore", "taverna", "neon", "nanquim"]);
+/** Entrada aceita o antigo "pergaminho" (Papel) e entrega Nanquim. */
+const themeInputSchema = z
+  .enum(["monte", "marmore", "taverna", "neon", "nanquim", "pergaminho"])
+  .transform((t) => themeOf(t));
 const modeSchema = z.enum([
   "classico",
   "duplas",
@@ -169,7 +174,7 @@ function buildView(state: GameState, me: PlayerT): RoomView {
     hostId: state.hostId,
     maxPlayers: state.maxPlayers,
     decks: state.decks,
-    theme: state.theme,
+    theme: themeOf(state.theme),
     mode: modeOf(state),
     nextMode: nextModeOf(state),
     champMatchesDone: state.champMatchesDone ?? 0,
@@ -316,7 +321,7 @@ export const Actions = {
       name: nameSchema,
       maxPlayers: z.number().int().min(2).max(6).default(4),
       decks: z.number().int().min(1).max(4).default(2),
-      theme: themeSchema.default("monte"),
+      theme: themeInputSchema.default("monte"),
       mode: modeSchema.default("classico"),
       quickBots: z.number().int().min(0).max(5).default(0),
       turnSeconds: z.union([z.literal(7), z.literal(15)]).default(15),
@@ -428,7 +433,7 @@ export const Actions = {
       token: tokenSchema,
       maxPlayers: z.number().int().min(2).max(6).optional(),
       decks: z.number().int().min(1).max(4).optional(),
-      theme: themeSchema.optional(),
+      theme: themeInputSchema.optional(),
       mode: modeSchema.optional(),
       resetChampionship: z.boolean().optional(),
       turnSeconds: z.union([z.literal(7), z.literal(15)]).optional(),

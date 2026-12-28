@@ -224,8 +224,18 @@ export function teamTotals(state: GameState): [number, number] {
 }
 
 export type RoomStatus = "lobby" | "playing" | "finished";
-export type ThemeId = "monte" | "marmore" | "taverna" | "neon" | "pergaminho";
-export const THEMES: ThemeId[] = ["monte", "marmore", "taverna", "neon", "pergaminho"];
+export type ThemeId = "monte" | "marmore" | "taverna" | "neon" | "nanquim";
+export const THEMES: ThemeId[] = ["monte", "marmore", "taverna", "neon", "nanquim"];
+
+/**
+ * Tema válido de uma sala, migrando o antigo "Papel" (pergaminho) para o
+ * Nanquim que ocupou o lugar dele — salas e preferências salvas antes da
+ * troca abrem direto no tema novo, sem quebrar.
+ */
+export function themeOf(raw: string | undefined): ThemeId {
+  if (raw === "pergaminho") return "nanquim";
+  return THEMES.includes(raw as ThemeId) ? (raw as ThemeId) : "monte";
+}
 
 export interface GameState {
   status: RoomStatus;
@@ -1320,15 +1330,33 @@ export function enforceTurnTimeout(state: GameState, now = Date.now()): boolean 
 }
 
 /**
- * Robô simples e rápido: decisão imediata, sem cálculo pesado.
- * - carta forçada: joga;
- * - abrindo: maior carta com naipe (guarda o coringa);
- * - sem o naipe: compra (como todo mundo); baralho esgotado: recolhe a vaza;
- * - com o naipe: menor carta que vence a vaza; se não vence, a menor do naipe.
- * Empate no topo (ex.: carta forçada igual à maior) acumula no pote pelo
- * motor, e abrindo após um empate o robô joga a maior carta, de qualquer naipe.
- * Na última vaza o robô joga/recolhe a carta devida e para: partida
- * encerrada não volta a andar por tick de robô.
+ * Robô estrategista (todos os modos), decisão imediata a partir da mesa:
+ *
+ * Regras principais sempre respeitadas: carta forçada é jogada, sem o
+ * naipe compra até achar (ou recolhe com o baralho esgotado), coringa é
+ * opcional e guardado para quando vale.
+ *
+ * - Duplas: se o parceiro já está vencendo a vaza sozinho, joga a MENOR
+ *   carta do naipe (nunca empata com ele nem passa por cima) e guarda as
+ *   fortes. Se o parceiro está empatado no topo com um adversário, quebra
+ *   o empate com a menor carta que vence, se tiver. Se um adversário está
+ *   vencendo, toma a vaza com a menor carta que vence.
+ * - Solo (e adversário vencendo nas duplas): toma com a menor carta que
+ *   vence — levar a vaza e abrir a próxima vale mais que guardar a forte
+ *   (provado em simulação contra a lógica antiga). Sem carta que vença,
+ *   desvia com a menor — nunca empata no topo de graça (empate só pra
+ *   negar um pote grande na última posição).
+ * - Coringa: só sai pra levar vaza/pote que vale (pote grande, última
+ *   posição com vaza cheia, Coringa maluco) — nunca pra roubar do
+ *   parceiro, nunca em cima de outro coringa (empataria) salvo negar pote
+ *   enorme sendo o último a jogar.
+ * - Abrindo a vaza: abre com a maior carta com naipe, guardando o
+ *   coringa (coringa abrindo só em pote enorme sem A). Na Sobrevivência
+ *   prefere comprar a gastar
+ *   coringa sem naipe (carta na mão é vida) e recolher sempre que pode.
+ * - Última vaza (alguém zerou): coringa sai mais fácil, porque não há
+ *   próxima vaza pra guardar — mas comprar continua bom (as cartas
+ *   compradas viram pontos da mão no fechamento).
  */
 export function botStep(state: GameState): boolean {
   if (finalizeZeroedBetweenTricks(state)) return true;
@@ -1338,52 +1366,123 @@ export function botStep(state: GameState): boolean {
   const info = legalInfo(state, bot);
   const play = (card: CardT | undefined) => (card ? playCard(state, bot, card.id).ok : false);
   const byRank = (a: CardT, b: CardT) => a.rank - b.rank;
+  const mode = modeOf(state);
+  const duplas = mode === "duplas" && bot.team !== null && bot.team !== undefined;
+  const finalTrick = isFinalTrick(state);
+  // Valor em pontos do que está na mesa: vaza atual + pote acumulado.
+  const potPoints = pointsForPlays(state, potOf(state));
+  const trickPoints = pointsForPlays(state, state.trick);
+  const tableValue = potPoints + trickPoints;
 
   if (info.forcedCardId) return play(bot.hand.find((c) => c.id === info.forcedCardId));
   if (info.canCollect) {
-    // Recolhe a vaza; a abertura da próxima vem no tick seguinte,
-    // pra todo mundo ver a recolhida na mesa. Se era a última vaza,
-    // recolher encerra a partida e não há próximo tick de jogo.
+    // Recolher é sempre bom: leva vaza + pote sem gastar carta e abre a
+    // próxima (na última vaza, encerra levando tudo). A abertura vem no
+    // tick seguinte, pra todo mundo ver a recolhida na mesa.
     return collectTrick(state, bot).ok;
   }
+
+  const playable = bot.hand.filter((c) => info.playableIds.includes(c.id));
+  const joker = playable.find((c) => c.suit === null);
+  const suitPlays = playable.filter((c) => c.suit !== null).sort(byRank);
+
+  // Quem ainda joga depois do robô nesta vaza (posição na mesa).
+  const playedIds = new Set(state.trick.map((t) => t.playerId));
+  const remainingAfter = activePlayers(state).filter(
+    (p) => p.id !== bot.id && !playedIds.has(p.id) && p.hand.length > 0,
+  ).length;
+  const isLast = remainingAfter === 0;
+
+  // --- Abrindo a vaza (ou naipe ainda não definido: coringa abriu) ---
+  if (state.trick.length === 0 || state.ledSuit === null) {
+    // Coringa já na mesa vencendo: só outro coringa empata — não vale
+    // gastar; joga a menor carta com naipe (ela define o naipe).
+    const jokerOnTable = state.trick.some((t) => t.card.suit === null);
+    if (jokerOnTable) return play(suitPlays[0] ?? playable[0]);
+    if (suitPlays.length === 0) return play(joker ?? playable[0]);
+    const strongest = suitPlays.at(-1) as CardT;
+    // Pote enorme sem A na mão: o coringa abre e segura a vaza (se outro
+    // coringa empatar, o robô jogou o primeiro e abre a próxima).
+    if (potPoints >= 10 && joker && strongest.rank < 14) return play(joker);
+    // Abrindo: maior carta com naipe, guardando o coringa. Com pote em
+    // jogo é a mesma força — quem abre forte leva o pote pra casa.
+    return play(strongest);
+  }
+
+  // --- Seguindo a vaza ---
+  const contenders = topContenders(state);
+  const topRank = Math.max(...contenders.map((t) => t.card.rank));
+  const jokerOnTable = contenders.some((t) => t.card.suit === null);
+  const partnerOf = (id: string) =>
+    duplas && id !== bot.id && playerById(state, id)?.team === bot.team;
+  const partnerWinningAlone =
+    contenders.length === 1 && partnerOf((contenders[0] as TrickPlay).playerId);
+  const partnerTiedTop = contenders.length > 1 && contenders.some((t) => partnerOf(t.playerId));
+
+  // Sem o naipe: comprar é o padrão (a carta forçada pode até vencer, e
+  // as compradas viram pontos da mão). Coringa só pra levar mesa cheia
+  // de adversário — nunca pra roubar vaza do parceiro.
   if (info.canDraw) {
-    // Compra até achar o naipe e já joga, tudo num passo só (rápido).
+    const stealFromPartner = partnerWinningAlone || partnerTiedTop;
+    const jokerWorthIt =
+      !!joker &&
+      !jokerOnTable &&
+      !stealFromPartner &&
+      (tableValue >= 8 ||
+        (isLast && tableValue >= 5) ||
+        (finalTrick && tableValue >= 4) ||
+        (mode === "coringa-maluco" && tableValue >= 6));
+    if (jokerWorthIt) return play(joker);
     const result = drawUntilSuit(state, bot);
     if (!result.ok) return false;
     if (result.forced && state.forcedCardId) {
       return play(bot.hand.find((c) => c.id === state.forcedCardId));
     }
-    // Baralho esgotado sem o naipe: recolhe a vaza e abre outra no
-    // próximo tick (ou encerra, se era a última).
+    // Baralho esgotado sem o naipe: recolhe vaza + pote (ou encerra).
     return collectTrick(state, bot).ok;
   }
 
-  const playable = bot.hand.filter((c) => info.playableIds.includes(c.id));
-  const suitPlays = playable.filter((c) => c.suit !== null).sort(byRank);
+  if (suitPlays.length === 0) return play(joker ?? playable[0]);
 
-  if (state.trick.length === 0 || state.ledSuit === null) {
-    return play(suitPlays.at(-1) ?? playable[0]);
+  const lowest = suitPlays[0] as CardT;
+  // Menor carta que não empata com o topo (empatar entrega a vaza ao pote).
+  const duck = suitPlays.find((c) => c.rank !== topRank) ?? lowest;
+  const winning = suitPlays.find((c) => c.rank > topRank && !jokerOnTable);
+
+  // Parceiro vencendo sozinho: menor carta do naipe, sem empatar com ele
+  // e sem passar por cima — as fortes ficam guardadas pra próxima. Se
+  // toda carta do naipe empataria com o parceiro, o coringa garante a
+  // vaza pra dupla quando a mesa vale.
+  if (partnerWinningAlone) {
+    if (joker && suitPlays.every((c) => c.rank === topRank) && tableValue >= 4) return play(joker);
+    return play(duck);
   }
 
-  const bestSoFar = Math.max(
-    0,
-    ...state.trick.filter((t) => t.card.suit === state.ledSuit).map((t) => t.card.rank),
-  );
-  const winning = suitPlays.find((c) => c.rank > bestSoFar);
-  // Duplas: se o parceiro já está ganhando a vaza sozinho, não passa por
-  // cima — joga a menor carta do naipe e guarda as fortes.
-  if (modeOf(state) === "duplas" && bot.team !== null && bot.team !== undefined) {
-    const contenders = topContenders(state);
-    const partnerWinning =
-      contenders.length === 1 &&
-      playerById(state, contenders[0]?.playerId ?? null)?.team === bot.team &&
-      contenders[0]?.playerId !== bot.id;
-    if (partnerWinning && suitPlays.length > 0) return play(suitPlays[0]);
+  // Parceiro empatado no topo: quebra o empate pra dupla com a menor
+  // carta que vence; sem ela, desvia com a menor que não piora o empate.
+  if (partnerTiedTop) return play(winning ?? duck);
+
+  if (winning) {
+    // Toma com a menor carta que vence: levar a vaza e abrir a próxima
+    // vale mais que guardar a forte (simulação novo x antigo provou).
+    return play(winning);
   }
-  // Coringa maluco: pote grande vale gastar o coringa pra levar tudo.
-  if (!winning && modeOf(state) === "coringa-maluco" && potOf(state).length >= 6) {
-    const joker = playable.find((c) => c.suit === null);
-    if (joker) return play(joker);
+
+  // Não vence com o naipe. Coringa leva a mesa se valer — posição e pote
+  // mandam; em cima de outro coringa só pra negar pote enorme no fim.
+  if (joker) {
+    const jokerWorthIt = jokerOnTable
+      ? isLast && tableValue >= 10
+      : tableValue >= 7 ||
+        (isLast && tableValue >= 4) ||
+        (finalTrick && tableValue >= 3) ||
+        (mode === "coringa-maluco" && tableValue >= 5);
+    if (jokerWorthIt) return play(joker);
   }
-  return play(winning ?? suitPlays[0] ?? playable[0]);
+
+  // Empatar no topo de propósito só nega pote grande sendo o último:
+  // a vaza vai pro pote em vez de ir pro adversário.
+  const tieCard = suitPlays.find((c) => c.rank === topRank && !jokerOnTable);
+  if (tieCard && isLast && tableValue >= 8) return play(tieCard);
+  return play(duck);
 }

@@ -53,6 +53,7 @@
   --muted: #6b6252;
   --chip: #ffffff;
   --danger: #d92b3a;
+  --on-ink: var(--accent);
   /* Tubarão Pop (padrão) */
   --page: #1296e0;
   --page-ink: #ffffff;
@@ -141,26 +142,37 @@
   --deck-bolt: #ffd21f;
 }
 
-[data-theme="pergaminho"] {
-  --page: #f3e3bd;
-  --page-ink: #241a08;
-  --page-dim: rgba(36, 26, 8, 0.68);
-  --dot: rgba(20, 20, 20, 0.09);
-  --felt: #1296e0;
+/* Nanquim: tinta preta sobre papel, hachura e cinzas — sem nenhuma cor.
+   Mesa de tinta preta, cartas em preto e branco, botões como carimbo. */
+[data-theme="nanquim"] {
+  --ink-line: #111111;
+  --panel: #fffdf6;
+  --panel-ink: #141210;
+  --muted: #57534a;
+  --chip: #ffffff;
+  --danger: #111111;
+  --on-ink: #ffffff;
+  --page: #f4efe2;
+  --page-ink: #16130e;
+  --page-dim: rgba(22, 19, 14, 0.72);
+  --dot: rgba(17, 17, 17, 0.09);
+  --felt: #171717;
   --felt-dot: rgba(255, 255, 255, 0.14);
-  --accent: #ff6fa5;
-  --accent2: #ffd21f;
-  --accent3: #1296e0;
-  --title: #1296e0;
-  --deck-face: #fffaf0;
-  --deck-face-2: #f7e8c8;
-  --deck-red: #e11d48;
-  --deck-accent: #ffd21f;
-  --deck-accent2: #ff6fa5;
-  --deck-back: #f3e3bd;
-  --deck-back-2: #e8cf9c;
-  --deck-wave: #ff87b3;
-  --deck-bolt: #1296e0;
+  --accent: #141414;
+  --accent-ink: #ffffff;
+  --accent2: #5c5c5c;
+  --accent3: #000000;
+  --title: #ffffff;
+  --deck-face: #fffdf6;
+  --deck-face-2: #eae4d3;
+  --deck-dark: #111111;
+  --deck-red: #4a4a4a;
+  --deck-accent: #f2ecdc;
+  --deck-accent2: #9a958a;
+  --deck-back: #1a1a1a;
+  --deck-back-2: #000000;
+  --deck-wave: #ffffff;
+  --deck-bolt: #ffffff;
 }
 
 .font-display {
@@ -178,12 +190,17 @@
   transition: background-color 0.25s ease;
 }
 
-/* Título com sombra dura de tinta */
+/* Título com leve contorno de tinta + sombra dura */
 .title-pop {
   text-transform: uppercase;
   letter-spacing: 0.01em;
   color: var(--title);
-  text-shadow: 2px 2px 0 var(--ink-line);
+  -webkit-text-stroke: 2px var(--ink-line);
+  paint-order: stroke fill;
+  text-shadow: 3px 3px 0 var(--ink-line);
+}
+@media (max-width: 640px) {
+  .title-pop { -webkit-text-stroke-width: 1.4px; text-shadow: 2px 2px 0 var(--ink-line); }
 }
 
 /* Painel de quadrinhos: moldura de tinta + sombra dura, sem enfeite */
@@ -470,3 +487,101 @@ a:focus-visible {
   .living-rays, .living-cloud { animation: none; }
   .hero-fan .hero-card { transition: none; }
 }
+
+/* ---------- Nanquim: detalhes de tinta ---------- */
+/* Cartas em preto e branco de verdade, com hachura fina por cima. */
+[data-theme="nanquim"] .rdm-card {
+  filter: grayscale(1) contrast(1.06);
+}
+[data-theme="nanquim"] .rdm-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 4;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(17, 17, 17, 0.055) 0 1px,
+    transparent 1px 5px
+  );
+  mix-blend-mode: multiply;
+}
+/* Fundo vivo em tinta: raios e nuvens viram cinza de nanquim. */
+[data-theme="nanquim"] .living-rays {
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(17, 17, 17, 0.07) 0deg 7deg,
+    transparent 7deg 16deg
+  );
+}
+[data-theme="nanquim"] .living-cloud {
+  background: rgba(17, 17, 17, 0.08);
+  box-shadow:
+    44px -20px 0 -8px rgba(17, 17, 17, 0.08),
+    92px -8px 0 -14px rgba(17, 17, 17, 0.06),
+    -38px -12px 0 -16px rgba(17, 17, 17, 0.05);
+}
+/* Painéis e botões como carimbo de tinta: sombra mais seca. */
+[data-theme="nanquim"] .comic-panel,
+[data-theme="nanquim"] .comic-btn,
+[data-theme="nanquim"] .comic-chip,
+[data-theme="nanquim"] .speech {
+  box-shadow: 3px 3px 0 rgba(17, 17, 17, 0.9);
+}
+[data-theme="nanquim"] .table-felt {
+  box-shadow: 3px 3px 0 rgba(17, 17, 17, 0.9), inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+}
+[data-theme="nanquim"] .nav-focused {
+  outline-color: #111111;
+  box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.95), 4px 4px 0 rgba(17, 17, 17, 0.9) !important;
+}
+
+/* ---------- Transição suave entre telas ---------- */
+@keyframes screen-in {
+  0% { opacity: 0; transform: translateY(14px); }
+  100% { opacity: 1; transform: none; }
+}
+.anim-screen-in { animation: screen-in 0.32s cubic-bezier(0.22, 0.8, 0.3, 1) both; }
+
+/* Naipe gigante no centro da mesa: entra com um pop de tinta. */
+@keyframes suit-pop {
+  0% { transform: translate(-50%, -50%) scale(0.6) rotate(-8deg); opacity: 0; }
+  60% { transform: translate(-50%, -50%) scale(1.12) rotate(2deg); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; }
+}
+.anim-suit-pop { animation: suit-pop 0.38s cubic-bezier(0.22, 0.9, 0.3, 1.2) both; }
+
+/* ---------- Acessibilidade ---------- */
+/* Contraste reforçado: textos secundários escuros, sem meio-tom atrás
+   do texto, molduras e foco mais grossos. */
+[data-contrast="high"] {
+  --muted: #2c2820;
+  --page-dim: rgba(20, 20, 20, 0.92);
+}
+[data-contrast="high"][data-theme="neon"],
+[data-contrast="high"][data-theme="monte"] {
+  --page-dim: #ffffff;
+}
+[data-contrast="high"] .pop-page,
+[data-contrast="high"] .table-felt {
+  background-image: none;
+}
+[data-contrast="high"] .comic-panel,
+[data-contrast="high"] .comic-btn,
+[data-contrast="high"] .comic-input {
+  border-width: 3.5px;
+}
+[data-contrast="high"] button:focus-visible,
+[data-contrast="high"] a:focus-visible {
+  outline-width: 4px;
+}
+[data-contrast="high"] .living-bg { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-screen-in, .anim-suit-pop { animation: none; }
+}
+
+/* Prévia de outro estilo dentro do Nanquim mantém a cor dela. */
+[data-theme]:not([data-theme="nanquim"]) .rdm-card { filter: none; }
+[data-theme]:not([data-theme="nanquim"]) .rdm-card::after { content: none; }
