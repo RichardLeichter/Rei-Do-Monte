@@ -17,7 +17,9 @@ import {
   BOT_NAMES,
   CHAMPIONSHIP_MATCHES,
   GAME_MODES,
+  MODE_LABEL,
   THEMES,
+  applyNextMode,
   botStep,
   collectTrick,
   drawUntilSuit,
@@ -25,6 +27,7 @@ import {
   finalizeZeroedBetweenTricks,
   legalInfo,
   modeOf,
+  nextModeOf,
   newRoom,
   playCard,
   pointsForPlays,
@@ -69,6 +72,8 @@ const roomViewSchema = z.object({
   decks: z.number(),
   theme: themeSchema,
   mode: modeSchema,
+  /** Modo da revanche escolhido pelo criador na tela final (= mode se não escolheu). */
+  nextMode: modeSchema,
   /** Campeonato: partidas já fechadas e somadas; total é championshipMatches. */
   champMatchesDone: z.number(),
   championshipMatches: z.number(),
@@ -166,6 +171,7 @@ function buildView(state: GameState, me: PlayerT): RoomView {
     decks: state.decks,
     theme: state.theme,
     mode: modeOf(state),
+    nextMode: nextModeOf(state),
     champMatchesDone: state.champMatchesDone ?? 0,
     championshipMatches: CHAMPIONSHIP_MATCHES,
     deckCount: state.deck.length,
@@ -246,6 +252,11 @@ async function saveRoom(ctx: Ctx, state: GameState): Promise<void> {
   state.version += 1;
   const ok = await ctx.store.save(state, expected);
   if (!ok) throw new Error("A mesa mudou ao mesmo tempo. Toque de novo.");
+}
+
+/** Apaga a sala de vez (sessão encerrada, sem nenhum humano): economiza armazenamento. */
+async function deleteRoomRow(ctx: Ctx, code: string): Promise<void> {
+  await ctx.store.remove(code);
 }
 
 function viewerKey(ctx: Ctx): string {
@@ -411,7 +422,7 @@ export const Actions = {
   }),
 
   configureRoom: defineAction({
-    description: "Host ajusta modo de jogo, jogadores, baralhos e ritmo (no lobby), zera a tabela do campeonato e muda o estilo pop (a qualquer momento).",
+    description: "Criador da sala ajusta modo de jogo, jogadores, baralhos e ritmo (no lobby), escolhe o modo da revanche na tela final, zera a tabela do campeonato e muda o estilo pop (a qualquer momento).",
     request: z.object({
       code: codeSchema,
       token: tokenSchema,
@@ -433,9 +444,17 @@ export const Actions = {
         return { ok: false, error: e instanceof Error ? e.message : "Sem permissão." };
       }
       if (args.theme && THEMES.includes(args.theme as ThemeId)) state.theme = args.theme as ThemeId;
+      if (state.status === "finished" && args.mode && GAME_MODES.includes(args.mode as GameMode)) {
+        // Tela final: o criador escolhe o modo da revanche. A partida que
+        // acabou (placar, tabela do campeonato) não muda; a escolha só
+        // vale quando a revanche começar, e todo mundo vê a escolha.
+        state.nextMode = args.mode as GameMode;
+        pushEvent(state, "system", null, `Modo da revanche: ${MODE_LABEL[state.nextMode]} — escolha de quem criou a sala.`);
+      }
       if (state.status === "lobby") {
         if (args.mode && GAME_MODES.includes(args.mode as GameMode) && args.mode !== modeOf(state)) {
           state.mode = args.mode as GameMode;
+          state.nextMode = undefined;
           // Trocar de modo zera a tabela do campeonato.
           state.champMatchesDone = 0;
           state.champCountedDone = 0;
@@ -516,7 +535,7 @@ export const Actions = {
   }),
 
   startGame: defineAction({
-    description: "Inicia a partida (host no lobby; ao fim, qualquer jogador pede revanche de um toque na mesma sala).",
+    description: "Inicia a partida (criador da sala no lobby; ao fim, o criador pede a revanche já no modo que ele escolheu na tela final).",
     request: z.object({ code: codeSchema, token: tokenSchema }),
     response: okError,
     async handler(ctx, args) {
@@ -530,13 +549,19 @@ export const Actions = {
         return { ok: false, error: e instanceof Error ? e.message : "Sessão inválida." };
       }
       if (state.status === "playing") return { ok: false, error: "A partida já está rolando." };
-      // No lobby só o host começa; revanche (partida encerrada) é de um
-      // toque pra qualquer jogador, mantendo sala, jogadores e ritmo.
-      if (state.status === "lobby" && me.id !== state.hostId) {
-        return { ok: false, error: "Só quem criou a sala pode começar." };
+      // Lobby e revanche: só quem criou a sala começa — na tela final é
+      // ele quem escolhe o modo da revanche; os demais aguardam ou encerram.
+      if (me.id !== state.hostId) {
+        return {
+          ok: false,
+          error:
+            state.status === "finished"
+              ? "Só quem criou a sala pode pedir a revanche (e escolher o modo dela)."
+              : "Só quem criou a sala pode começar.",
+        };
       }
       if (state.players.length < 2) return { ok: false, error: "Precisa de pelo menos 2 jogadores (adicione um robô!)." };
-      if (modeOf(state) === "duplas" && state.players.length !== 4) {
+      if (nextModeOf(state) === "duplas" && state.players.length !== 4) {
         return {
           ok: false,
           error: `Duplas 2×2 precisa de exatamente 4 jogadores (agora são ${state.players.length}). Adicione robôs ou remova alguém no lobby.`,
@@ -720,7 +745,7 @@ export const Actions = {
   }),
 
   leaveRoom: defineAction({
-    description: "Sai da sala; durante a partida o lugar vira robô para não travar o jogo.",
+    description: "Sai da sala (Encerrar na tela final); durante a partida o lugar vira robô para não travar o jogo, e se era o último humano a sala é apagada de vez.",
     request: z.object({ code: codeSchema, token: tokenSchema }),
     response: okError,
     async handler(ctx, args) {
@@ -735,6 +760,11 @@ export const Actions = {
       }
       if (me.spectating) {
         state.players = state.players.filter((p) => p.id !== me.id);
+        // Sem nenhum humano, a sala acabou: apaga em vez de guardar robôs.
+        if (state.players.every((p) => p.isBot)) {
+          await deleteRoomRow(ctx, state.code);
+          return { ok: true, error: null };
+        }
         pushEvent(state, "leave", null, `${me.name} parou de assistir.`);
         await saveRoom(ctx, state);
         return { ok: true, error: null };
@@ -742,6 +772,12 @@ export const Actions = {
       if (state.status === "playing") {
         me.isBot = true;
         me.token = "";
+        // Último humano saiu no meio: ninguém vai voltar pra essa mesa,
+        // então a sala é apagada em vez de ficar só com robôs.
+        if (state.players.every((p) => p.isBot)) {
+          await deleteRoomRow(ctx, state.code);
+          return { ok: true, error: null };
+        }
         state.lastMoveAt = Date.now() - 1000;
         pushEvent(state, "leave", me.id, `${me.name} saiu — um robô assumiu o lugar.`);
         if (state.hostId === me.id) {
@@ -757,8 +793,11 @@ export const Actions = {
         const nextHuman = state.players.find((p) => !p.isBot);
         if (nextHuman) state.hostId = nextHuman.id;
       }
+      // Encerrar/sair sendo o último humano (lobby ou tela final): a
+      // sessão acabou de vez e a sala é apagada. Com amigos ainda dentro,
+      // ela continua viva pra revanche/campeonato, com novo criador.
       if (state.players.every((p) => p.isBot)) {
-        await ctx.store.remove(state.code);
+        await deleteRoomRow(ctx, state.code);
         return { ok: true, error: null };
       }
       await saveRoom(ctx, state);
@@ -779,6 +818,8 @@ export const Actions = {
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : "Sem permissão." };
       }
+      // A escolha de modo da revanche vira o modo da sala no lobby.
+      applyNextMode(state);
       state.status = "lobby";
       state.deck = [];
       state.trick = [];

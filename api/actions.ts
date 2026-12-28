@@ -13,7 +13,7 @@ const SUPABASE_URL =
   process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? DEFAULT_SUPABASE_URL;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
 
-async function rpc<T>(fn: string, body: Record<string, unknown>): Promise<T> {
+function supabaseHeaders(): Record<string, string> {
   // Chaves novas do Supabase (sb_secret_...) não são JWT: vão só no header
   // apikey. Mandar também como Bearer faz o PostgREST tratar a chamada como
   // anon e negar a função. Só a chave legada (JWT eyJ...) vai no Bearer.
@@ -22,13 +22,49 @@ async function rpc<T>(fn: string, body: Record<string, unknown>): Promise<T> {
     "Content-Type": "application/json",
   };
   if (SERVICE_KEY.startsWith("eyJ")) headers.Authorization = `Bearer ${SERVICE_KEY}`;
+  return headers;
+}
+
+async function rpc<T>(fn: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: "POST",
-    headers,
+    headers: supabaseHeaders(),
     body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`Supabase ${fn}: ${res.status} ${await res.text()}`);
   return (await res.json()) as T;
+}
+
+// Limpeza de salas abandonadas pra economizar armazenamento, oportunista
+// ao criar sala (no máximo 1x por hora por instância da função):
+// - lobby parado há mais de 24h: ninguém começou, apaga;
+// - qualquer sala parada há mais de 7 dias: apaga.
+// Partida em andamento e sala em revanche/campeonato (status playing ou
+// finished) nunca entram na limpeza de 24h — só na de 7 dias sem uso.
+// Falha aqui nunca bloqueia o jogo.
+let lastCleanupAt = 0;
+async function cleanupAbandonedRooms(): Promise<void> {
+  const now = Date.now();
+  if (now - lastCleanupAt < 60 * 60 * 1000) return;
+  lastCleanupAt = now;
+  const deleteWhere = async (params: Record<string, string>): Promise<void> => {
+    const url = new URL(`${SUPABASE_URL}/rest/v1/rooms`);
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    await fetch(url, {
+      method: "DELETE",
+      headers: { ...supabaseHeaders(), Prefer: "return=minimal" },
+      signal: AbortSignal.timeout(3000),
+    });
+  };
+  try {
+    await deleteWhere({
+      updated_at: `lt.${new Date(now - 24 * 60 * 60 * 1000).toISOString()}`,
+      "state->>status": "eq.lobby",
+    });
+    await deleteWhere({ updated_at: `lt.${new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString()}` });
+  } catch {
+    /* limpeza é oportunista: o jogo segue igual */
+  }
 }
 
 const store: RoomStore = {
@@ -56,6 +92,7 @@ export default async function handler(req: Request): Promise<Response> {
   const def = (Actions as unknown as Record<string, { request: { parse: (v: unknown) => never }; handler: (ctx: unknown, args: never) => Promise<unknown> }>)[body.action ?? ""];
   if (!def) return json({ error: "Ação desconhecida." }, 400);
   try {
+    if (body.action === "createRoom") await cleanupAbandonedRooms();
     const args = def.request.parse(body.args ?? {});
     const deviceKey = (req.headers.get("x-rdm-device") ?? "").slice(0, 64);
     const result = await def.handler({ store, deviceKey }, args);

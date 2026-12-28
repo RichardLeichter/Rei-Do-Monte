@@ -172,6 +172,36 @@ export const CHAMPIONSHIP_MATCHES = 5;
 export function modeOf(state: GameState): GameMode {
   return state.mode && GAME_MODES.includes(state.mode) ? state.mode : "classico";
 }
+
+/** Modo da próxima partida: a escolha do criador na tela final, ou repetir o atual. */
+export function nextModeOf(state: GameState): GameMode {
+  return state.nextMode && GAME_MODES.includes(state.nextMode) ? state.nextMode : modeOf(state);
+}
+
+/**
+ * Aplica a escolha de modo da revanche: trocar de modo zera a tabela do
+ * campeonato e ajusta baralhos/lugares às regras do novo modo (curta é
+ * sempre 1 baralho; sair da curta volta pra pelo menos 2; duplas é 2×2).
+ * Repetir o modo atual não mexe em nada (campeonato continua a tabela).
+ */
+export function applyNextMode(state: GameState): GameMode {
+  const next = nextModeOf(state);
+  state.nextMode = undefined;
+  if (next === modeOf(state)) return next;
+  state.mode = next;
+  state.champMatchesDone = 0;
+  state.champCountedDone = 0;
+  for (const p of state.players) {
+    p.champPoints = 0;
+    p.champWins = 0;
+    p.team = null;
+    p.eliminated = false;
+  }
+  state.maxPlayers = next === "duplas" ? 4 : Math.min(6, Math.max(state.maxPlayers, state.players.length));
+  if (next === "curta") state.decks = 1;
+  else if (state.decks < 2) state.decks = 2;
+  return next;
+}
 /** Cartas na mão inicial: 5 na partida curta, 3 nos demais modos. */
 export function handSizeOf(mode: GameMode): number {
   return mode === "curta" ? 5 : 3;
@@ -206,6 +236,12 @@ export interface GameState {
   theme: ThemeId;
   /** Modo de jogo da sala. Estados antigos podem não ter (= clássico). */
   mode?: GameMode;
+  /**
+   * Modo escolhido pelo criador da sala para a revanche (tela final).
+   * Só vale quando a partida termina; ao começar a próxima, vira o modo
+   * da sala. Estados antigos podem não ter (= repetir o modo atual).
+   */
+  nextMode?: GameMode;
   /** Campeonato: partidas já fechadas e somadas (0..CHAMPIONSHIP_MATCHES). */
   champMatchesDone?: number;
   /** Campeonato: última partida já somada, pra nunca somar duas vezes. */
@@ -392,7 +428,8 @@ export function activePlayers(state: GameState): PlayerT[] {
 }
 
 export function startGame(state: GameState): void {
-  const mode = modeOf(state);
+  // Revanche: vale o modo que o criador escolheu na tela final.
+  const mode = applyNextMode(state);
   // Campeonato fechado (5 partidas somadas): começar de novo zera a tabela.
   if (mode === "campeonato" && (state.champMatchesDone ?? 0) >= CHAMPIONSHIP_MATCHES) {
     state.champMatchesDone = 0;

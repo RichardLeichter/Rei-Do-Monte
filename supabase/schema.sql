@@ -22,6 +22,10 @@ $$;
 create or replace function public.rdm_insert_room(p_state jsonb)
 returns boolean language plpgsql security definer set search_path = public as $$
 begin
+  -- Limpeza de abandonadas: lobby parado há 24h sai; partida em andamento
+  -- e sala em revanche/campeonato só saem com 7 dias sem uso.
+  delete from public.rooms
+   where updated_at < now() - interval '24 hours' and state->>'status' = 'lobby';
   delete from public.rooms where updated_at < now() - interval '7 days';
   insert into public.rooms (code, state, version)
   values (p_state->>'code', p_state, coalesce((p_state->>'version')::int, 0))
