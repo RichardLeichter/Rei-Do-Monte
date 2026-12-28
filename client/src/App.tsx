@@ -4,9 +4,12 @@ import { api, type ApiResponse } from "./api";
 import {
   CardBack,
   CardFace,
+  CardThemeProvider,
   CrownMark,
   Lightning,
   SizedCard,
+  LogoArt,
+  TrophyArt,
   SUIT_GLYPH,
   SUIT_NAME,
   cardName,
@@ -26,7 +29,7 @@ const MODE_META: { id: GameMode; name: string; short: string; desc: string }[] =
   { id: "classico", name: "Clássico", short: "Clássico", desc: "Regras originais: 2 a 6 jogadores, mão de 3, coringa opcional e mais forte." },
   { id: "duplas", name: "Duplas 2×2", short: "Duplas", desc: "4 jogadores, parceiros frente a frente. A coroa é da dupla com mais pontos somados." },
   { id: "sem-coringa", name: "Sem coringa", short: "Sem coringa", desc: "Baralhos sem coringas: só o naipe manda, sem carta de fuga." },
-  { id: "coringa-maluco", name: "Coringa maluco", short: "C. maluco", desc: "Cada coringa levado numa vaza, pote ou recolhida vale 2 pontos em vez de 1." },
+  { id: "coringa-maluco", name: "Coringa Maluco", short: "Coringa Maluco", desc: "Cada coringa levado numa vaza, pote ou recolhida vale 2 pontos em vez de 1." },
   { id: "curta", name: "Partida curta", short: "Curta", desc: "1 baralho só e mão inicial de 5 cartas: partida rápida do começo ao fim." },
   { id: "sobrevivencia", name: "Sobrevivência", short: "Sobreviver", desc: "Zerar a mão elimina (não encerra). Vence quem ficar por último com cartas." },
   { id: "campeonato", name: "Campeonato da sala", short: "Campeonato", desc: "5 partidas seguidas na mesma sala, com os pontos acumulando numa tabela." },
@@ -100,12 +103,15 @@ function isTransientError(e: unknown): boolean {
 }
 
 const THEME_META: { id: ThemeId; name: string; short: string; desc: string }[] = [
-  { id: "monte", name: "Tubarão Pop", short: "Pop", desc: "Azul vivo, rosa chiclete e raio amarelo" },
-  { id: "marmore", name: "Rosa Elétrico", short: "Rosa", desc: "Rosa chapado com azul e amarelo" },
-  { id: "taverna", name: "Raio Amarelo", short: "Raio", desc: "Amarelo chapado, rosa e tinta preta" },
-  { id: "neon", name: "Noite Pop", short: "Noite", desc: "Azul-marinho, rosa e amarelo" },
-  { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Tinta e papel com hachura — cor só nos destaques" },
+  { id: "monte", name: "Pop", short: "Pop", desc: "Quadrinhos: azul vivo, rosa chiclete e raio amarelo" },
+  { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Gravura em tinta e papel envelhecido" },
+  { id: "neon", name: "Noturno", short: "Noturno", desc: "Neon escuro pra jogar à noite, sem cansar o olho" },
 ];
+/** Preferência salva de tema removido cai pro Pop, sem travar. */
+function normalizeThemePref(saved: string): string {
+  if (saved === "pergaminho") return "nanquim";
+  return saved === "sala" || THEME_META.some((t) => t.id === saved) ? saved : "monte";
+}
 /** Textos antigos salvos com emoji viram texto limpo na tela. */
 function cleanEventText(text: string): string {
   const cleaned = text.replace(/[\u{1F000}-\u{1FAFF}\u{2764}\u{FE0F}\u{265B}\u{265E}]/gu, "").trim();
@@ -183,10 +189,7 @@ export function App() {
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   const [name, setName] = useState(() => storageGet("rei-nome") ?? "");
   const [homeTheme, setHomeTheme] = useState<ThemeId>("monte");
-  const [themePref, setThemePref] = useState<string>(() => {
-    const saved = storageGet("rei-tema") ?? "sala";
-    return saved === "pergaminho" ? "nanquim" : saved;
-  });
+  const [themePref, setThemePref] = useState<string>(() => normalizeThemePref(storageGet("rei-tema") ?? "sala"));
   const [toast, setToast] = useState("");
   const [showRules, setShowRules] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
@@ -696,6 +699,7 @@ export function App() {
   // alguns webviews); o polling de 800ms tenta de novo sozinho.
   const reconnecting = !!session && roomQuery.isError && isTransientError(roomQuery.error);
   return (
+    <CardThemeProvider theme={effectiveTheme}>
     <div
       data-theme={effectiveTheme}
       data-contrast={contrastHigh ? "high" : undefined}
@@ -889,12 +893,13 @@ export function App() {
         </div>
       )}
     </div>
+    </CardThemeProvider>
   );
 }
 
 /* ---------------- Ícones ---------------- */
 
-type IconName = "trophy" | "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share" | "a11y";
+type IconName = "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share" | "a11y";
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const common = {
@@ -909,13 +914,6 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     "aria-hidden": true,
   };
   switch (name) {
-    case "trophy":
-      return (
-        <svg {...common}>
-          <path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0V4Z" />
-          <path d="M7 6H4a1 1 0 0 0-1 1c0 2 1.8 3.5 4 3.5M17 6h3a1 1 0 0 1 1 1c0 2-1.8 3.5-4 3.5" />
-        </svg>
-      );
     case "layers":
       return (
         <svg {...common}>
@@ -1068,8 +1066,8 @@ function ModeArt({ mode }: { mode: GameMode }) {
       );
     case "campeonato":
       return (
-        <div aria-hidden className="flex flex-col items-center justify-center" style={{ color: "var(--accent)", height: 48 }}>
-          <Icon name="trophy" size={40} />
+        <div aria-hidden className="flex items-center justify-center" style={{ height: 50 }}>
+          <TrophyArt size={50} />
         </div>
       );
     default:
@@ -1284,19 +1282,11 @@ function Home(props: {
       {/* herói: nome de quadrinhos + 3 cartas grandes em leque */}
       <section className="grid min-w-0 items-center gap-2 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-6" aria-label="Rei do Monte">
         <div className="text-center lg:text-left">
-          <h1 className="font-display title-pop pt-[0.42em] text-[clamp(36px,11.5vw,44px)] leading-[0.95] sm:text-6xl lg:text-7xl xl:text-8xl">
-            <span className="relative inline-block">
-              Rei
-              <span aria-hidden className="absolute -top-[0.52em] left-[0.08em] block" style={{ width: "0.95em", transform: "rotate(-9deg)" }}>
-                <CrownMark size={64} style={{ width: "100%", height: "auto" }} />
-              </span>
-            </span>{" "}
-            do
-            <br />
-            Monte
+          <h1 className="relative z-0 m-0 leading-none">
+            <LogoArt className="mx-auto h-[clamp(118px,33vw,160px)] w-auto max-w-full lg:mx-0 lg:h-[210px] xl:h-[240px]" />
           </h1>
           <p
-            className="mx-auto mt-2 w-full max-w-[460px] break-words text-sm font-semibold leading-snug sm:text-base lg:mx-0 lg:text-lg"
+            className="relative z-[1] mx-auto mt-5 w-full max-w-[460px] break-words text-sm font-semibold leading-snug sm:mt-6 sm:text-base lg:mx-0 lg:text-lg"
             style={{ color: "var(--page-dim)" }}
           >
             Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. Quem zerar a mão encerra a
@@ -1604,6 +1594,7 @@ function Stepper(props: {
 
 function DeckPreview({ theme, width }: { theme: ThemeId; width: number }) {
   return (
+    <CardThemeProvider theme={theme}>
     <div data-theme={theme} aria-hidden className="flex items-end justify-center">
       <div style={{ marginRight: -width * 0.28 }}>
         <SizedCard width={width}>
@@ -1612,10 +1603,11 @@ function DeckPreview({ theme, width }: { theme: ThemeId; width: number }) {
       </div>
       <div>
         <SizedCard width={width}>
-          <CardFace card={{ id: "prev-a", suit: "hearts", rank: 14 }} />
+          <CardFace card={{ id: "prev-k", suit: "hearts", rank: 13 }} />
         </SizedCard>
       </div>
     </div>
+    </CardThemeProvider>
   );
 }
 
@@ -1652,9 +1644,11 @@ function ThemeModal(props: {
           <span className="font-display title-pop text-lg">{THEME_META.find((t) => t.id === shown)?.name}</span>
           <CrownMark size={30} />
         </div>
+        <CardThemeProvider theme={shown}>
         <div className="table-felt mx-2 mb-3 mt-1 flex flex-wrap items-end justify-center gap-1.5 rounded-2xl px-2 py-2.5 min-[420px]:mx-3 min-[420px]:gap-2 min-[420px]:px-3">
           <SizedCard width={44}><CardBack /></SizedCard>
           <SizedCard width={52}><CardFace card={{ id: "prev-k", suit: "spades", rank: 13 }} /></SizedCard>
+          <SizedCard width={48}><CardFace card={{ id: "prev-ace", suit: "hearts", rank: 14 }} /></SizedCard>
           <SizedCard width={44}><CardFace card={{ id: "prev-joker", suit: null, rank: 15 }} /></SizedCard>
           <span
             className="font-display ml-1 rounded-full px-3 py-1.5 text-sm uppercase"
@@ -1663,6 +1657,7 @@ function ThemeModal(props: {
             Jogar
           </span>
         </div>
+        </CardThemeProvider>
       </div>
       {props.inRoom && !props.isHost && (
         <button
@@ -1675,7 +1670,7 @@ function ThemeModal(props: {
           {props.followingRoom && <Icon name="check" size={18} />}
         </button>
       )}
-      <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2.5 min-[420px]:gap-3 sm:grid-cols-[repeat(3,minmax(0,1fr))]">
+      <div className="grid grid-cols-3 gap-2 min-[420px]:gap-3">
         {THEME_META.map((t) => (
           <button
             key={t.id}
@@ -2429,27 +2424,33 @@ function Table(props: {
   return (
     <div ref={rootRef} className="anim-screen-in relative z-[1] mx-auto flex h-full min-h-0 w-full min-w-0 max-w-5xl flex-col px-1.5 pb-safe min-[420px]:px-2 sm:px-4 lg:max-w-6xl lg:px-6 xl:max-w-[88rem]">
       {/* topo */}
-      <header className="flex min-w-0 items-center gap-1 pb-1 pt-2.5 sm:gap-1.5">
+      <header className="flex min-w-0 items-center gap-[3px] pb-1 pt-2.5 min-[420px]:gap-1 sm:gap-1.5">
         <button
           type="button"
           onClick={() => void shareRoom(room.code, props.showToast)}
           aria-label={`Compartilhar sala ${room.code}`}
           title="Compartilhar sala"
-          className="comic-chip font-display flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-xs tracking-wider min-[420px]:h-9 min-[420px]:gap-1.5 min-[420px]:px-2.5 min-[420px]:text-sm min-[420px]:tracking-widest sm:px-3"
+          className="comic-chip font-display flex h-8 shrink-0 items-center gap-1 rounded-full px-1.5 text-xs min-[420px]:h-9 min-[420px]:gap-1.5 min-[420px]:px-2.5 min-[420px]:text-sm min-[420px]:tracking-widest sm:px-3"
         >
           {room.code}
           <Icon name="share" size={15} />
         </button>
-        <span className="comic-chip flex h-8 min-w-0 items-center truncate whitespace-nowrap rounded-full px-2 text-[11px] font-black min-[420px]:h-9 min-[420px]:px-2.5 min-[420px]:text-xs sm:px-3">
+        {/* nome do modo sempre inteiro (ex.: "Coringa Maluco"), sem truncar */}
+        <span className="comic-chip flex h-8 shrink-0 items-center whitespace-nowrap rounded-full px-1.5 text-[10px] font-black min-[420px]:h-9 min-[420px]:px-2.5 min-[420px]:text-xs sm:px-3">
           {modeMeta(room.mode).short}
-          {room.mode === "campeonato" &&
-            ` · partida ${Math.min(room.champMatchesDone + (room.status === "playing" ? 1 : 0), room.championshipMatches)}/${room.championshipMatches}`}
+          {room.mode === "campeonato" && (
+            <>
+              {" · "}
+              <span className="hidden min-[420px]:inline">partida </span>
+              {Math.min(room.champMatchesDone + (room.status === "playing" ? 1 : 0), room.championshipMatches)}/{room.championshipMatches}
+            </>
+          )}
           <span className="hidden md:inline"> · Vaza {Math.max(1, room.trickNumber)}</span>
           <span className="hidden lg:inline"> · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"}</span>
         </span>
         <span className="min-w-0 flex-1" />
         <IconBtn label="Placar e histórico" onClick={props.onScore}>
-          <Icon name="trophy" />
+          <TrophyArt size={24} />
         </IconBtn>
         <IconBtn label="Estilo do jogo" onClick={props.onThemes}>
           <Icon name="layers" />
@@ -4149,12 +4150,12 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Vitória", "Zerar a mão encerra a partida, mas não garante a coroa: depois da última vaza resolvida e das mãos restantes contadas, quem tiver mais pontos é o Rei do Monte. Empate nos pontos divide a coroa."],
     ["Modo Duplas 2×2", "Exatamente 4 jogadores, parceiros frente a frente (lugares 1 e 3 contra 2 e 4, duplas A e B). As regras da vaza são as mesmas, mas a coroa é da dupla com mais pontos somados dos dois parceiros. Vale segurar a carta forte quando seu parceiro já está ganhando a vaza!"],
     ["Modo Sem coringa", "Os baralhos são montados sem os coringas: não há carta opcional nem fuga — sem o naipe, compra até achar (ou recolhe, se o baralho acabou)."],
-    ["Modo Coringa maluco", "O coringa continua o mais forte e opcional, mas cada coringa levado numa vaza, no pote acumulado ou numa recolhida vale 2 pontos em vez de 1. Coringa que sobrar na mão no fim vale 1 ponto, como qualquer carta restante; no baralho, não vale nada."],
+    ["Modo Coringa Maluco", "O coringa continua o mais forte e opcional, mas cada coringa levado numa vaza, no pote acumulado ou numa recolhida vale 2 pontos em vez de 1. Coringa que sobrar na mão no fim vale 1 ponto, como qualquer carta restante; no baralho, não vale nada."],
     ["Modo Partida curta", "1 baralho só (52 cartas + 2 coringas) e mão inicial de 5 cartas pra todo mundo. O resto é igual: quem zerar a mão encerra depois da última vaza."],
     ["Modo Sobrevivência", "Aqui zerar a mão NÃO encerra a partida: enquanto houver baralho, a compra pós-vaza refaz sua mão. Quando o baralho acaba e você fica sem cartas, está fora e só assiste. Vence quem ficar por último com cartas na mão — o pote pendente fica com o sobrevivente. Se todos zerarem juntos na mesma vaza, a coroa é decidida nos pontos do monte."],
     ["Modo Campeonato da sala", "5 partidas seguidas na mesma sala, regras clássicas, com os pontos de cada partida acumulando numa tabela (vitórias também contam). Quem tiver mais pontos acumulados depois da 5ª partida é o campeão da sala; se o criador da sala escolher Campeonato de novo na revanche, começa um campeonato novo, com a tabela zerada (ele também pode trocar o modo da revanche). O dono pode zerar a tabela no lobby."],
     ["Convidar e reconectar", "No lobby (e tocando no código da sala na mesa) o botão Compartilhar sala manda link + código — pelo WhatsApp, por exemplo. Quem abre o link já cai na tela inicial com o código preenchido. Se a internet cair ou a aba fechar, reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão, e um aviso discreto mostra enquanto reconecta."],
-    ["Estilo, ajuda e acessibilidade", "São cinco estilos visuais — incluindo o Nanquim, em tinta e papel com hachura e cor só nos destaques (amarelo, vermelho e azul). Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na mesa, o botão de ajuda (?) explica o que dá pra fazer agora, com a sua mão e a vaza atual. Em Acessibilidade dá pra ligar contraste reforçado e fonte maior; os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
+    ["Estilo, ajuda e acessibilidade", "São três estilos visuais — Pop, Nanquim (gravura em tinta e papel) e Noturno (neon escuro pra jogar à noite) — e as cartas, o verso, a logo e a taça trocam junto com o estilo. Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na mesa, o botão de ajuda (?) explica o que dá pra fazer agora, com a sua mão e a vaza atual. Em Acessibilidade dá pra ligar contraste reforçado e fonte maior; os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
     ["Teclado e controle", "Nos menus principais (início, lobby, fim de partida e janelas), as setas do teclado e o D-pad/analógico do controle movem um foco bem visível; Enter ou o botão A confirma, Esc ou o botão B volta."],
   ];
   return (

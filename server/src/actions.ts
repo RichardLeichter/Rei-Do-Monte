@@ -45,8 +45,8 @@ import {
   type ThemeId,
 } from "./game";
 
-const themeSchema = z.enum(["monte", "marmore", "taverna", "neon", "nanquim"]);
-/** Entrada aceita o antigo "pergaminho" (Papel) e entrega Nanquim. */
+const themeSchema = z.enum(["monte", "nanquim", "neon"]);
+/** Entrada aceita temas antigos/removidos e entrega o substituto (themeOf). */
 const themeInputSchema = z
   .enum(["monte", "marmore", "taverna", "neon", "nanquim", "pergaminho"])
   .transform((t) => themeOf(t));

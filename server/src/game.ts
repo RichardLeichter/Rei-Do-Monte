@@ -161,7 +161,7 @@ export const MODE_LABEL: Record<GameMode, string> = {
   classico: "Clássico",
   duplas: "Duplas 2×2",
   "sem-coringa": "Sem coringa",
-  "coringa-maluco": "Coringa maluco",
+  "coringa-maluco": "Coringa Maluco",
   curta: "Partida curta",
   sobrevivencia: "Sobrevivência",
   campeonato: "Campeonato da sala",
@@ -224,13 +224,15 @@ export function teamTotals(state: GameState): [number, number] {
 }
 
 export type RoomStatus = "lobby" | "playing" | "finished";
-export type ThemeId = "monte" | "marmore" | "taverna" | "neon" | "nanquim";
-export const THEMES: ThemeId[] = ["monte", "marmore", "taverna", "neon", "nanquim"];
+/** Três estilos: Pop (quadrinhos), Nanquim (gravura) e Noturno (neon escuro). */
+export type ThemeId = "monte" | "nanquim" | "neon";
+export const THEMES: ThemeId[] = ["monte", "nanquim", "neon"];
 
 /**
- * Tema válido de uma sala, migrando o antigo "Papel" (pergaminho) para o
- * Nanquim que ocupou o lugar dele — salas e preferências salvas antes da
- * troca abrem direto no tema novo, sem quebrar.
+ * Tema válido de uma sala. Temas removidos caem sem travar: o antigo
+ * "Papel" (pergaminho) vira Nanquim; Rosa Elétrico (marmore) e Raio
+ * Amarelo (taverna), removidos na rodada dos três estilos, viram Pop —
+ * salas e preferências salvas antes abrem direto, sem quebrar.
  */
 export function themeOf(raw: string | undefined): ThemeId {
   if (raw === "pergaminho") return "nanquim";

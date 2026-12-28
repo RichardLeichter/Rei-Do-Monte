@@ -41,7 +41,7 @@
 
 /* Rei do Monte — pop art de quadrinhos, layout limpo.
    Azul vivo, rosa chiclete, amarelo chapado, tinta preta grossa,
-   meio-tom discreto e raios como acento. Cinco paletas, um sistema. */
+   meio-tom discreto e raios como acento. Três estilos, um sistema. */
 
 [data-theme] {
   -webkit-tap-highlight-color: transparent;
@@ -78,67 +78,29 @@
   --deck-bolt: #ffd21f;
 }
 
-[data-theme="marmore"] {
-  --page: #ff7cab;
-  --page-ink: #1c0d14;
-  --page-dim: rgba(28, 13, 20, 0.72);
-  --dot: rgba(20, 20, 20, 0.1);
-  --felt: #f45b93;
-  --felt-dot: rgba(255, 255, 255, 0.18);
-  --accent: #ffd21f;
-  --accent2: #1296e0;
-  --accent3: #ff6fa5;
-  --title: #ffffff;
-  --deck-face-2: #ffe3ee;
-  --deck-red: #e11d48;
-  --deck-accent: #ffd21f;
-  --deck-accent2: #1296e0;
-  --deck-back: #ff6fa5;
-  --deck-back-2: #f43f7f;
-  --deck-wave: #1296e0;
-  --deck-bolt: #ffd21f;
-}
-
-[data-theme="taverna"] {
-  --page: #ffd21f;
-  --page-ink: #1a1402;
-  --page-dim: rgba(26, 20, 2, 0.7);
-  --dot: rgba(20, 20, 20, 0.1);
-  --felt: #f0b90b;
-  --felt-dot: rgba(255, 255, 255, 0.22);
-  --accent: #ff6fa5;
-  --accent2: #1296e0;
-  --accent3: #ffd21f;
-  --title: #141414;
-  --deck-face-2: #fff3c4;
-  --deck-red: #f43f5e;
-  --deck-accent: #ff6fa5;
-  --deck-accent2: #1296e0;
-  --deck-back: #ffd21f;
-  --deck-back-2: #f5b301;
-  --deck-wave: #ff87b3;
-  --deck-bolt: #1296e0;
-}
-
+/* Noturno: neon escuro pra jogar à noite — mesa quase preta, cartas
+   escuras com naipes em rosa/ciano legíveis, brilho contido pra não
+   cansar o olho. */
 [data-theme="neon"] {
-  --page: #10142e;
+  --page: #0a0d24;
   --page-ink: #ffffff;
   --page-dim: rgba(255, 255, 255, 0.78);
-  --dot: rgba(255, 255, 255, 0.12);
-  --felt: #171d42;
-  --felt-dot: rgba(255, 255, 255, 0.1);
+  --dot: rgba(255, 255, 255, 0.1);
+  --felt: #11163a;
+  --felt-dot: rgba(255, 255, 255, 0.09);
   --accent: #ffd21f;
-  --accent2: #ff6fa5;
+  --accent2: #ff4fa3;
   --accent3: #22b8f0;
   --title: #ffd21f;
-  --deck-face-2: #ffe9d6;
-  --deck-dark: #10142e;
-  --deck-red: #fb4d6d;
+  --deck-face: #141a3d;
+  --deck-face-2: #0d1128;
+  --deck-dark: #2fd4f2;
+  --deck-red: #ff4fa3;
   --deck-accent: #ffd21f;
-  --deck-accent2: #ff6fa5;
-  --deck-back: #1b2350;
-  --deck-back-2: #10142e;
-  --deck-wave: #ff6fa5;
+  --deck-accent2: #ff4fa3;
+  --deck-back: #171d47;
+  --deck-back-2: #0b0f2e;
+  --deck-wave: #ff4fa3;
   --deck-bolt: #ffd21f;
 }
 
