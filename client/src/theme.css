@@ -855,38 +855,15 @@ body {
   overflow-wrap: break-word;
 }
 
-/* ---------- Tela cheia: menus íntegros e roláveis ----------
-   Em fullscreen o dvh/vh/% do celular fica preso na altura de antes
-   da troca: o painel de configurações passava da tela e não rolava
-   pras opções de baixo. Quem manda é --rdm-vh, a altura real medida
-   em JS (visualViewport) e recalculada ao entrar/sair da tela cheia,
-   girar a tela ou redimensionar. O corpo de todo modal rola sempre
-   por toque, sem vazar pra mesa. */
-html:fullscreen,
-html:fullscreen body,
-body:fullscreen {
-  height: 100%;
-}
-/* Vale pra qualquer alvo que o navegador aceitar (página, corpo ou a
-   raiz do jogo). Na mesa (overflow-hidden) a altura é a da tela real;
-   fora dela a página só tem altura mínima e continua rolando inteira
-   em tela cheia — altura fixa aqui cortava o conteúdo de baixo. */
-:fullscreen .pop-page,
-.pop-page:fullscreen {
-  min-height: var(--rdm-vh, 100dvh);
-}
-:fullscreen .pop-page.overflow-hidden,
-.pop-page.overflow-hidden:fullscreen {
-  height: var(--rdm-vh, 100dvh) !important;
-}
-/* Se a raiz do jogo for o alvo da tela cheia fora da mesa, ela mesma
-   vira a área rolável da página. */
-.pop-page:fullscreen:not(.overflow-hidden) {
-  overflow-y: auto;
-  touch-action: pan-y;
-}
-/* Overlay do modal: altura exata da tela real (topo fixo, sem depender
-   de bottom/% que o fullscreen do Android não atualiza). */
+/* ---------- Menus íntegros e roláveis ----------
+   No celular o dvh/vh/% pode ficar preso numa altura antiga (barra
+   do navegador, rotação): o painel de configurações passava da
+   tela e não rolava pras opções de baixo. Quem manda é --rdm-vh,
+   a altura real medida em JS (visualViewport) e recalculada ao
+   girar a tela ou redimensionar. O corpo de todo modal rola
+   sempre por toque, sem vazar pra mesa. */
+/* Overlay do modal: altura exata da tela real (topo fixo, sem
+   depender de bottom/%). */
 .modal-overlay {
   height: var(--rdm-vh, 100dvh);
   max-height: var(--rdm-vh, 100dvh);

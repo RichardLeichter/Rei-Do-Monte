@@ -195,12 +195,12 @@ function reducedMotion(): boolean {
 
 /**
  * Altura REAL da tela em px, guardada em --rdm-vh.
- * No celular (POCO/Chrome) o dvh/vh e o % NÃO acompanham a entrada e a
- * saída da tela cheia: o painel de configurações ficava medido pela
- * altura antiga, passava da tela e não rolava até as últimas opções.
- * Aqui quem manda é a medida de verdade (visualViewport), recalculada
- * em resize, rotação e fullscreenchange — com repetições atrasadas,
- * porque o Android demora um instante pra assentar a tela cheia.
+ * No celular o dvh/vh e o % nem sempre acompanham a barra do
+ * navegador e a rotação: o painel de configurações ficava medido
+ * pela altura antiga, passava da tela e não rolava até as últimas
+ * opções. Aqui quem manda é a medida de verdade (visualViewport),
+ * recalculada em resize e rotação — com repetições atrasadas,
+ * porque o Android demora um instante pra assentar a nova altura.
  */
 function measureViewportHeight(): void {
   try {
@@ -222,15 +222,11 @@ function useRealViewportHeight(): void {
     measureSoon();
     window.addEventListener("resize", measureViewportHeight);
     window.addEventListener("orientationchange", measureSoon);
-    document.addEventListener("fullscreenchange", measureSoon);
-    document.addEventListener("webkitfullscreenchange", measureSoon);
     window.visualViewport?.addEventListener("resize", measureViewportHeight);
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
       window.removeEventListener("resize", measureViewportHeight);
       window.removeEventListener("orientationchange", measureSoon);
-      document.removeEventListener("fullscreenchange", measureSoon);
-      document.removeEventListener("webkitfullscreenchange", measureSoon);
       window.visualViewport?.removeEventListener("resize", measureViewportHeight);
     };
   }, []);
@@ -273,7 +269,7 @@ export function App() {
   const [soundOn, setSoundOn] = useState(soundEnabled());
   // Clique suave em todos os botões/menus + áudio acordado no 1º toque.
   useEffect(() => installUiClicks(), []);
-  // Altura real da tela (--rdm-vh), inclusive entrando/saindo da tela cheia.
+  // Altura real da tela (--rdm-vh) pros painéis rolarem até o fim.
   useRealViewportHeight();
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -936,7 +932,6 @@ export function App() {
           onContrast={setContrastHigh}
           onFontScale={setFontScale}
           onNightMode={setNightMode}
-          showToast={showToast}
           onClose={() => setShowA11y(false)}
         />
       )}
@@ -960,7 +955,6 @@ export function App() {
             if (room.status === "playing") setConfirmLeave(true);
             else leaveRoom.mutate();
           }}
-          showToast={showToast}
           onClose={() => setShowSettings(false)}
         />
       )}
@@ -4123,17 +4117,17 @@ function FinishedPanel(props: {
 /* ---------------- Modais ---------------- */
 
 function Modal(props: { title: string; onClose: () => void; centered?: boolean; children: React.ReactNode }) {
-  // Altura SEMPRE pela medida real da tela (--rdm-vh, recalculada ao
-  // entrar/sair da tela cheia), nunca dvh/vh/%: no celular essas
-  // medidas ficam presas na altura de antes do fullscreen, o painel
-  // passava da tela e as opções de baixo não rolavam. Título fixo no
-  // topo; só o corpo rola (dedo, roda e controle).
+  // Altura SEMPRE pela medida real da tela (--rdm-vh), nunca
+  // dvh/vh/%: no celular essas medidas podem ficar presas numa
+  // altura antiga, o painel passava da tela e as opções de baixo
+  // não rolavam. Título fixo no topo; só o corpo rola (dedo, roda
+  // e controle).
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // Ao entrar/sair da tela cheia (ou girar a tela) com o painel
-    // aberto, o Android pode deixar a área rolável "congelada" no
-    // tamanho antigo. Recalcular a altura e forçar o navegador a
-    // remontar a rolagem destrava — mantendo onde o jogador estava.
+    // Ao girar a tela com o painel aberto, o Android pode deixar a
+    // área rolável "congelada" no tamanho antigo. Recalcular a
+    // altura e forçar o navegador a remontar a rolagem destrava —
+    // mantendo onde o jogador estava.
     const timers: number[] = [];
     const unstick = () => {
       measureViewportHeight();
@@ -4150,13 +4144,9 @@ function Modal(props: { title: string; onClose: () => void; centered?: boolean; 
       timers.push(window.setTimeout(unstick, 140));
       timers.push(window.setTimeout(unstick, 420));
     };
-    document.addEventListener("fullscreenchange", unstickSoon);
-    document.addEventListener("webkitfullscreenchange", unstickSoon);
     window.addEventListener("orientationchange", unstickSoon);
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
-      document.removeEventListener("fullscreenchange", unstickSoon);
-      document.removeEventListener("webkitfullscreenchange", unstickSoon);
       window.removeEventListener("orientationchange", unstickSoon);
     };
   }, []);
@@ -4178,7 +4168,7 @@ function Modal(props: { title: string; onClose: () => void; centered?: boolean; 
             : "comic-panel modal-panel anim-pop-in flex min-h-0 w-full min-w-0 max-w-2xl flex-col rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]"
         }
         // Sem fill "both": transform retido da animação congela a
-        // rolagem do corpo em alguns Androids em tela cheia.
+        // rolagem do corpo em alguns Androids.
         style={{ maxWidth: props.centered ? 448 : 672, animationFillMode: "backwards" }}
       >
         <div className="mb-3 flex min-w-0 shrink-0 items-center justify-between gap-2">
@@ -4362,117 +4352,6 @@ function ToggleRow(props: {
   );
 }
 
-type FsElement = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
-type FsDocument = Document & {
-  webkitExitFullscreen?: () => Promise<void> | void;
-  webkitFullscreenElement?: Element | null;
-  webkitFullscreenEnabled?: boolean;
-};
-
-const fsIsOn = () =>
-  typeof document !== "undefined" &&
-  !!(document.fullscreenElement || (document as FsDocument).webkitFullscreenElement);
-
-/** Espera a tela cheia confirmar de verdade (alguns navegadores de
- *  celular resolvem a promessa sem entrar, ou demoram um instante). */
-function fsWaitFor(want: boolean, ms: number): Promise<boolean> {
-  if (fsIsOn() === want) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const done = (ok: boolean) => {
-      window.clearTimeout(timer);
-      document.removeEventListener("fullscreenchange", check);
-      document.removeEventListener("webkitfullscreenchange", check);
-      resolve(ok);
-    };
-    const check = () => {
-      if (fsIsOn() === want) done(true);
-    };
-    const timer = window.setTimeout(() => done(fsIsOn() === want), ms);
-    document.addEventListener("fullscreenchange", check);
-    document.addEventListener("webkitfullscreenchange", check);
-  });
-}
-
-/**
- * Tela cheia liga/desliga (celular, PC e TV); só o rótulo, sem explicação.
- * O pedido sai direto do toque (gesto do usuário) e tenta, em ordem, a
- * página inteira, o corpo e a raiz do jogo — navegador interno de app
- * (WhatsApp etc.) e WebView costumam recusar um alvo e aceitar outro.
- * Se nenhum entrar, avisa em vez de falhar em silêncio. O estado do
- * botão sempre reflete a tela cheia real (fullscreenchange), inclusive
- * sair pelo botão voltar do aparelho.
- */
-function FullscreenRow({ showToast }: { showToast: (m: string) => void }) {
-  const [on, setOn] = useState(fsIsOn);
-  const busy = useRef(false);
-  useEffect(() => {
-    const sync = () => setOn(fsIsOn());
-    sync();
-    document.addEventListener("fullscreenchange", sync);
-    document.addEventListener("webkitfullscreenchange", sync);
-    document.addEventListener("fullscreenerror", sync);
-    return () => {
-      document.removeEventListener("fullscreenchange", sync);
-      document.removeEventListener("webkitfullscreenchange", sync);
-      document.removeEventListener("fullscreenerror", sync);
-    };
-  }, []);
-  const toggle = async (v: boolean) => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      if (v && !fsIsOn()) {
-        const doc = document as FsDocument;
-        const enabled = doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled;
-        const targets: (Element | null)[] = [
-          document.documentElement,
-          document.body,
-          document.querySelector(".pop-page"),
-        ];
-        let entered = false;
-        if (enabled !== false) {
-          for (const target of targets) {
-            if (!target || entered) continue;
-            const el = target as FsElement;
-            const attempts: (() => Promise<void> | void)[] = [];
-            if (el.requestFullscreen) attempts.push(() => el.requestFullscreen());
-            if (el.webkitRequestFullscreen) attempts.push(() => el.webkitRequestFullscreen?.());
-            for (const attempt of attempts) {
-              try {
-                await attempt();
-              } catch {
-                /* alvo recusado: tenta o próximo, ainda no mesmo toque */
-              }
-              if (await fsWaitFor(true, 450)) {
-                entered = true;
-                break;
-              }
-            }
-          }
-        }
-        if (!entered) showToast("Não deu pra abrir a tela cheia neste navegador.");
-      } else if (!v && fsIsOn()) {
-        const doc = document as FsDocument;
-        try {
-          await (doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.());
-        } catch {
-          /* já saiu pelo sistema */
-        }
-        await fsWaitFor(false, 450);
-      }
-    } finally {
-      busy.current = false;
-      setOn(fsIsOn());
-      // Altura nova vale já: o painel aberto se remede na hora (e de
-      // novo quando o Android termina de assentar a tela cheia).
-      measureViewportHeight();
-      window.setTimeout(measureViewportHeight, 160);
-      window.setTimeout(measureViewportHeight, 450);
-    }
-  };
-  return <ToggleRow label="Tela cheia" value={on} onChange={(v) => void toggle(v)} />;
-}
-
 function FontScalePicker(props: { value: FontScale; onChange: (v: FontScale) => void }) {
   const options: { id: FontScale; label: string }[] = [
     { id: "normal", label: "Normal" },
@@ -4584,13 +4463,11 @@ function A11yModal(props: {
   onContrast: (v: boolean) => void;
   onFontScale: (v: FontScale) => void;
   onNightMode: (v: boolean) => void;
-  showToast: (m: string) => void;
   onClose: () => void;
 }) {
   return (
     <Modal title="Configurações" onClose={props.onClose}>
       <div className="space-y-2.5">
-        <FullscreenRow showToast={props.showToast} />
         <VolumeSliders soundOn={props.soundOn} />
         <FontScalePicker value={props.fontScale} onChange={props.onFontScale} />
         <ToggleRow
@@ -4625,7 +4502,6 @@ function SettingsModal(props: {
   onHelp: () => void;
   onShare: () => void;
   onLeave: () => void;
-  showToast: (m: string) => void;
   onClose: () => void;
 }) {
   const row = (label: string, icon: React.ReactNode, onClick: () => void, danger = false) => (
@@ -4651,7 +4527,6 @@ function SettingsModal(props: {
       <div className="space-y-2.5">
         {row("Placar e histórico", <TrophyArt size={34} />, props.onScore)}
         {row("Estilo do jogo", <Icon name="layers" size={24} />, props.onThemes)}
-        <FullscreenRow showToast={props.showToast} />
         <ToggleRow
           label="Sons do jogo"
           value={props.soundOn}
