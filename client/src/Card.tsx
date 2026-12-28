@@ -80,7 +80,7 @@ export function LogoArt({ className, style }: { className?: string; style?: CSSP
       alt="Rei do Monte"
       draggable={false}
       className={className}
-      style={{ display: "block", objectFit: "contain", ...style }}
+      style={{ display: "block", objectFit: "contain", height: "auto", maxWidth: "100%", ...style }}
     />
   );
 }

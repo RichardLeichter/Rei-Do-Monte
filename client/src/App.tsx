@@ -1283,10 +1283,12 @@ function Home(props: {
       <section className="grid min-w-0 items-center gap-2 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-6" aria-label="Rei do Monte">
         <div className="text-center lg:text-left">
           <h1 className="relative z-0 m-0 leading-none">
-            <LogoArt className="mx-auto h-[clamp(118px,33vw,160px)] w-auto max-w-full lg:mx-0 lg:h-[210px] xl:h-[240px]" />
+            {/* Largura manda, altura automática pela proporção da arte:
+                a logo inteira aparece, sem corte nas letras. */}
+            <LogoArt className="mx-auto block h-auto w-full max-w-[520px] object-contain lg:mx-0 lg:max-w-[640px] xl:max-w-[700px]" />
           </h1>
           <p
-            className="relative z-[1] mx-auto mt-5 w-full max-w-[460px] break-words text-sm font-semibold leading-snug sm:mt-6 sm:text-base lg:mx-0 lg:text-lg"
+            className="relative z-[1] mx-auto mt-4 w-full max-w-[460px] break-words text-sm font-semibold leading-snug sm:mt-5 sm:text-base lg:mx-0 lg:text-lg"
             style={{ color: "var(--page-dim)" }}
           >
             Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. Quem zerar a mão encerra a
