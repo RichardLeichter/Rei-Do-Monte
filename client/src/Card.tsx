@@ -1,9 +1,9 @@
-// Cartas desenhadas em código — pop art de quadrinhos com acabamento de
-// baralho de verdade: moldura dupla com cantos ornamentados, figuras da
-// corte ilustradas (Rei, Rainha, Valete, Ás e Coringa), coroa redesenhada
-// com joias, números em relevo e verso com o nome inteiro dentro das
-// bordas em qualquer tamanho. A paleta muda com o estilo escolhido; no
-// Nanquim o CSS tira a cor e entra a hachura de tinta.
+// Cartas desenhadas em código, fiéis à capa do documento de contexto:
+// verso chapado (amarelo no padrão) com a coroa preta desenhada no
+// centro e borda preta grossa; frente rosa chiclete com degradê
+// amarelo no topo, meio-tom e tinta grossa, com figuras da corte
+// ilustradas e números em relevo. As cores seguem a paleta de cada
+// tema; no Nanquim vira tinta e papel com destaques pontuais.
 import { useId, type CSSProperties, type ReactNode } from "react";
 
 export type Suit = "spades" | "hearts" | "diamonds" | "clubs";
@@ -453,8 +453,8 @@ const EMBOSS_SOFT =
   "-0.45cqw -0.55cqw 0 rgba(255,255,255,0.85), 0.65cqw 0.8cqw 0 rgba(20,20,20,0.22)";
 
 /** Moldura interna fina com cantos ornamentados (frente e verso). */
-function InnerFrame({ light = false }: { light?: boolean }) {
-  const stroke = light ? "rgba(255,255,255,0.8)" : "rgba(20,20,20,0.4)";
+function InnerFrame({ light = false, color }: { light?: boolean; color?: string }) {
+  const stroke = color ?? (light ? "rgba(255,255,255,0.8)" : "rgba(20,20,20,0.4)");
   const corner = (style: CSSProperties) => (
     <span
       aria-hidden
@@ -476,6 +476,24 @@ function InnerFrame({ light = false }: { light?: boolean }) {
       {corner({ bottom: "-1.1cqw", left: "-1.1cqw", borderBottomWidth: "2.2cqw", borderLeftWidth: "2.2cqw", borderBottomLeftRadius: "6.5cqw" })}
       {corner({ bottom: "-1.1cqw", right: "-1.1cqw", borderBottomWidth: "2.2cqw", borderRightWidth: "2.2cqw", borderBottomRightRadius: "6.5cqw" })}
     </div>
+  );
+}
+
+/** Meio-tom da cor do topo concentrado nos cantos superiores, como nas
+ *  cartas laterais da capa: pontos grandes que somem pro centro rosa. */
+function CornerHalftone() {
+  const mask =
+    "radial-gradient(circle at 0% 0%, black 0%, transparent 46%), radial-gradient(circle at 100% 0%, black 0%, transparent 46%)";
+  return (
+    <div
+      aria-hidden
+      style={{
+        position: "absolute", inset: 0, pointerEvents: "none", zIndex: 1,
+        backgroundImage: "radial-gradient(circle, var(--deck-front-top) 2.4px, transparent 3.1px)",
+        backgroundSize: "11px 11px",
+        WebkitMaskImage: mask, maskImage: mask, opacity: 0.9,
+      }}
+    />
   );
 }
 
@@ -511,13 +529,16 @@ export function CardFace({ card }: { card: CardData }) {
       className="rdm-card"
       style={{
         ...cardBase,
+        // Frente como as cartas laterais da capa: degradê do topo
+        // (amarelo) pro corpo (rosa chiclete), meio-tom e brilho leve.
         background:
-          "linear-gradient(115deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0) 38%), radial-gradient(circle, color-mix(in srgb, #141414 9%, transparent) 1px, transparent 1.5px) 0 0 / 8px 8px, linear-gradient(155deg, var(--deck-face) 0%, var(--deck-face-2) 100%)",
-        border: "3cqw solid #141414",
+          "linear-gradient(115deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0) 40%), linear-gradient(180deg, var(--deck-front-top) 0%, color-mix(in srgb, var(--deck-front-top) 45%, var(--deck-front)) 16%, var(--deck-front) 38%)",
+        border: "3.6cqw solid #141414",
         boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55), inset 0 0 0 1.2cqw rgba(255,255,255,0.7)",
         color: ink,
       }}
     >
+      <CornerHalftone />
       <InnerFrame />
       {corner({ top: "4.5%", left: "5.5%" })}
       {corner({ bottom: "4.5%", right: "5.5%", transform: "rotate(180deg)" }, true)}
@@ -633,81 +654,93 @@ export function CardFace({ card }: { card: CardData }) {
   );
 }
 
+/**
+ * Coroa da capa: só o desenho em tinta — três pontas com orbes, faixa
+ * com dois pontos, sem preenchimento. É o emblema do verso.
+ */
+export function CrownOutline({ style }: { style?: CSSProperties }) {
+  const ink = "var(--deck-back-ink, #141414)";
+  const fill = "var(--deck-back, #ffd21f)";
+  return (
+    <svg viewBox="0 0 120 100" aria-hidden style={{ display: "block", width: "100%", height: "auto", overflow: "visible", ...style }}>
+      {/* três pontas afiadas, a do meio mais alta — sem orbes, como na capa */}
+      <path
+        d="M24 30 L43 54 L60 15 L77 54 L96 30 L91 70 L29 70 Z"
+        fill={fill}
+        stroke={ink}
+        strokeWidth="5.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      {/* facetas internas */}
+      <path d="M43 54 L47 70 M77 54 L73 70 M60 15 L60 70" fill="none" stroke={ink} strokeWidth="3" opacity="0.75" />
+      <path d="M33 44 L40 62 M87 44 L80 62" fill="none" stroke={ink} strokeWidth="2.6" opacity="0.45" strokeLinecap="round" />
+      {/* faixa curva com três círculos */}
+      <path
+        d="M29 70 Q60 80 91 70 L89 84 Q60 94 31 84 Z"
+        fill={fill}
+        stroke={ink}
+        strokeWidth="5.5"
+        strokeLinejoin="round"
+      />
+      <circle cx="44" cy="79" r="3.6" fill="none" stroke={ink} strokeWidth="3" />
+      <circle cx="60" cy="81.5" r="3.6" fill="none" stroke={ink} strokeWidth="3" />
+      <circle cx="76" cy="79" r="3.6" fill="none" stroke={ink} strokeWidth="3" />
+    </svg>
+  );
+}
+
+/**
+ * Verso exatamente como a carta central da capa: cor chapada (amarelo
+ * no padrão), coroa preta desenhada no centro, borda preta grossa
+ * arredondada e meio-tom discreto. Sem texto: lê em qualquer tamanho.
+ */
 export function CardBack() {
   return (
     <div
       className="rdm-card"
       style={{
         ...cardBase,
-        background:
-          "linear-gradient(115deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0) 40%), linear-gradient(160deg, var(--deck-back) 0%, var(--deck-back-2, var(--deck-back)) 100%)",
-        border: "3cqw solid #141414",
-        boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55), inset 0 0 0 1.2cqw rgba(255,255,255,0.55)",
+        background: "var(--deck-back)",
+        border: "3.6cqw solid #141414",
+        boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55), inset 0 0 0 1.2cqw rgba(255,255,255,0.35)",
       }}
     >
-      <svg viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
-        {/* meio-tom */}
-        {Array.from({ length: 7 }).map((_, r) =>
-          Array.from({ length: 5 }).map((_, c) => (
-            <circle key={`${r}-${c}`} cx={10 + c * 20 + (r % 2) * 10} cy={10 + r * 19} r="1.6" fill="#ffffff" opacity="0.26" />
-          )),
-        )}
-        {/* raios */}
-        <path d="M26 2 L6 38 H16 L11 62 L36 24 H24 Z" fill="var(--deck-bolt)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
-        <path d="M88 6 L72 32 H80 L75 50 L96 20 H86 Z" fill="var(--deck-bolt)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-        {/* barbatana do tubarão */}
-        <path d="M34 112 C40 82 54 64 78 52 C68 76 68 94 76 112 Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.5" strokeLinejoin="round" />
-        <path d="M48 96 C53 79 62 67 74 59" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.55" />
-        {/* onda */}
-        <path
-          d="M0 114 Q12 100 25 112 T50 112 T75 112 T100 106 V140 H0 Z"
-          fill="var(--deck-wave)"
-          stroke={INK}
-          strokeWidth="3.5"
-          strokeLinejoin="round"
-        />
-        <path d="M8 128 q6 -6 12 0 M38 132 q6 -6 12 0 M68 128 q6 -6 12 0" fill="none" stroke={INK} strokeWidth="2.6" strokeLinecap="round" opacity="0.6" />
-        <circle cx="16" cy="88" r="2.2" fill="var(--deck-wave)" stroke={INK} strokeWidth="1.4" />
-        <circle cx="90" cy="78" r="1.8" fill="var(--deck-wave)" stroke={INK} strokeWidth="1.2" />
-      </svg>
-
-      {/* Emblema central: coroa + nome em duas linhas, sempre inteiro
-          dentro da moldura (largura travada em % da carta). */}
       <div
+        aria-hidden
         style={{
-          position: "absolute", left: "9%", right: "9%", top: "13%",
-          display: "flex", flexDirection: "column", alignItems: "center",
-          textAlign: "center", pointerEvents: "none",
+          position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
+          pointerEvents: "none",
         }}
       >
-        <div style={{ width: "52%", transform: "rotate(-3deg)" }}>
-          <CrownMark size={64} color="var(--deck-bolt)" style={{ width: "100%", height: "auto" }} />
-        </div>
-        <div
-          className="font-display"
-          style={{
-            marginTop: "2cqw", fontSize: "16.5cqw", lineHeight: 1.02, letterSpacing: "0.06em",
-            whiteSpace: "nowrap", color: "#ffffff",
-            textShadow: "0.9cqw 0.9cqw 0 #141414, -0.4cqw -0.4cqw 0 rgba(20,20,20,0.85), 0.4cqw -0.4cqw 0 rgba(20,20,20,0.85), -0.4cqw 0.4cqw 0 rgba(20,20,20,0.85)",
-          }}
-        >
-          REI
-        </div>
-        <div
-          className="font-display"
-          style={{
-            fontSize: "11.5cqw", lineHeight: 1.05, letterSpacing: "0.14em",
-            whiteSpace: "nowrap", color: "#ffffff",
-            textShadow: "0.8cqw 0.8cqw 0 #141414, -0.35cqw -0.35cqw 0 rgba(20,20,20,0.85), 0.35cqw -0.35cqw 0 rgba(20,20,20,0.85), -0.35cqw 0.35cqw 0 rgba(20,20,20,0.85)",
-          }}
-        >
-          DO MONTE
-        </div>
-        <div aria-hidden style={{ marginTop: "2.5cqw", fontSize: "8.5cqw", letterSpacing: "0.35em", color: "#ffffff", opacity: 0.92, textShadow: "0.5cqw 0.5cqw 0 rgba(20,20,20,0.8)" }}>
-          ♠♥♦♣
+        <div style={{ width: "62%" }}>
+          <CrownOutline />
         </div>
       </div>
-      <InnerFrame light />
+      <InnerFrame color="color-mix(in srgb, var(--deck-back-ink) 88%, transparent)" />
+    </div>
+  );
+}
+
+/**
+ * Carta lateral da capa (herói da tela inicial): o desenho da frente
+ * sem valor — degradê amarelo no topo, corpo rosa chiclete, meio-tom
+ * e borda preta grossa. Cores da paleta do tema.
+ */
+export function CoverSideCard() {
+  return (
+    <div
+      className="rdm-card"
+      style={{
+        ...cardBase,
+        background:
+          "linear-gradient(180deg, var(--deck-front-top) 0%, color-mix(in srgb, var(--deck-front-top) 45%, var(--deck-front)) 16%, var(--deck-front) 38%)",
+        border: "3.6cqw solid #141414",
+        boxShadow: "0 2.5cqw 0 rgba(10,10,10,0.55)",
+      }}
+    >
+      <CornerHalftone />
+      <InnerFrame />
     </div>
   );
 }
