@@ -12,7 +12,7 @@ import {
   cardName,
   type CardData
 } from "./Card";
-import { setSoundEnabled, sfx, soundEnabled } from "./sound";
+import { installUiClicks, setSoundEnabled, sfx, soundEnabled } from "./sound";
 import { storageGet, storageRemove, storageSet } from "./storage";
 
 const FIELDS = { createRoom: { name: {} } };
@@ -200,6 +200,8 @@ export function App() {
   const [contrastHigh, setContrastHigh] = useState(() => storageGet("rei-contraste") === "alto");
   const [largeFont, setLargeFont] = useState(() => storageGet("rei-fonte") === "grande");
   const [soundOn, setSoundOn] = useState(soundEnabled());
+  // Clique suave em todos os botões/menus + áudio acordado no 1º toque.
+  useEffect(() => installUiClicks(), []);
   const toastTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -284,8 +286,10 @@ export function App() {
   const createRoom = useMutation({
     mutationFn: (args: { maxPlayers: number; decks: number; quickBots: number; turnSeconds: TurnSeconds; mode: GameMode }) =>
       api.createRoom({ name: name.trim(), theme: homeTheme, ...args }),
-    onSuccess: (r) => {
-      sfx.shuffle();
+    onSuccess: (r, args) => {
+      // Partida rápida já embaralha; sala no lobby toca "entrar".
+      if (args.quickBots > 0) sfx.shuffle();
+      else sfx.enter();
       enterRoom(r.code, r.token);
     },
     onError: mutationError,
@@ -298,6 +302,7 @@ export function App() {
           : { code: args.code.trim().toUpperCase(), name: args.name.trim() },
       ),
     onSuccess: (r) => {
+      sfx.enter();
       showToast(r.spectating ? "Você entrou assistindo — joga na próxima partida!" : r.rejoined ? "Bem-vindo de volta à mesa!" : "Você entrou na sala!");
       enterRoom(r.code, r.token);
     },
@@ -331,8 +336,14 @@ export function App() {
   });
   const leaveRoom = useMutation({
     mutationFn: () => api.leaveRoom(roomArgs),
-    onSuccess: () => exitToHome(),
-    onError: () => exitToHome(),
+    onSuccess: () => {
+      sfx.back();
+      exitToHome();
+    },
+    onError: () => {
+      sfx.back();
+      exitToHome();
+    },
   });
 
   // Token caiu (outra aba, sessão antiga): a identidade do aparelho/conta
@@ -358,6 +369,7 @@ export function App() {
     },
     onSuccess: (r) => {
       if (r.ok) sfx.play();
+      else sfx.invalid();
       okOrToast(r);
     },
     onError: mutationError,
@@ -373,7 +385,12 @@ export function App() {
     },
     onSuccess: (r) => {
       if (r.ok) {
-        sfx.draw();
+        // Um puxão por carta comprada, até achar o naipe.
+        sfx.draw(r.drawnCount);
+      } else {
+        sfx.invalid();
+      }
+      if (r.ok) {
         setLastDrawnId(r.drawn?.id ?? null);
         if (r.forced && r.drawnCount > 1) {
           showToast(`Comprou ${r.drawnCount} cartas até achar o naipe!`);
@@ -402,6 +419,7 @@ export function App() {
     },
     onSuccess: (r) => {
       if (r.ok) sfx.trickWin();
+      else sfx.invalid();
       okOrToast(r);
     },
     onError: mutationError,
@@ -448,22 +466,49 @@ export function App() {
       prevStatus.current = room.status;
       return;
     }
-    if (prevStatus.current === "lobby" && room.status === "playing") sfx.shuffle();
+    if ((prevStatus.current === "lobby" || prevStatus.current === "finished") && room.status === "playing") sfx.shuffle();
     prevStatus.current = room.status;
     for (const ev of room.events) {
       if (ev.id <= lastEventId.current) continue;
       lastEventId.current = ev.id;
-      if (ev.kind === "joker") {
-        sfx.joker();
+      if (ev.kind === "joker" || ev.kind === "play") {
+        // Coringa não tem som especial: só o pouso normal da carta.
+        // O dos outros toca no voo; o seu, se ainda não tocou (ex.:
+        // jogada automática por tempo), toca aqui — sem duplicar.
+        if (ev.playerId === room.you.playerId) sfx.play();
       } else if (ev.kind === "tie") {
-        sfx.joker();
+        sfx.tie();
       } else if (ev.kind === "trick") {
+        // A vaza voando já toca o recolhida; sem voo, toca aqui.
         if (ev.playerId === room.you.playerId) sfx.trickWin();
-        else sfx.flip();
+        else sfx.collect();
       } else if (ev.kind === "win") {
-        if (room.winners.includes(room.you.playerId)) sfx.fanfare();
-      } else if (ev.kind === "play" && ev.playerId !== room.you.playerId) sfx.flip();
+        // Espera a última vaza chegar e a tela do vitorioso abrir.
+        const delay = reducedMotion() ? 0 : 0.7;
+        if (room.winners.includes(room.you.playerId)) sfx.fanfare(delay);
+        else if (!room.you.spectating) sfx.defeat(delay);
+      } else if (ev.kind === "draw" && ev.playerId !== room.you.playerId) {
+        sfx.draw(1, true);
+      }
+      // Carta dos outros pousando: som no voo dela (Table), não aqui,
+      // pra não duplicar nem tocar antes de pousar.
     }
+  }, [room]);
+
+  // Vez trocando de jogador, cada som na sua ação: chegou em você,
+  // blup de sua vez; passou pra outro, blup-blup de passar a vez —
+  // nunca os dois juntos, nada na abertura da tela nem ao reconectar,
+  // e o timer não tem som (sem relógio, tic-tac nem sino).
+  const prevTurnId = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!room) return;
+    const prev = prevTurnId.current;
+    const current = room.status === "playing" ? room.turnId : null;
+    const mine = room.status === "playing" && room.turnId === room.you.playerId && !room.you.spectating;
+    const wasMine = prev === room.you.playerId;
+    if (prev !== undefined && mine && !wasMine) sfx.yourTurn();
+    else if (prev != null && current != null && prev !== current) sfx.passTurn();
+    prevTurnId.current = current;
   }, [room]);
 
   const baseTheme: ThemeId =
@@ -475,7 +520,6 @@ export function App() {
   const effectiveTheme: ThemeId = previewTheme ?? baseTheme;
 
   const pickTheme = (theme: ThemeId) => {
-    sfx.click();
     setPreviewTheme(null);
     if (session && room) {
       if (room.you.isHost) {
@@ -502,7 +546,7 @@ export function App() {
     const next = !soundOn;
     setSoundOn(next);
     setSoundEnabled(next);
-    if (next) sfx.click();
+    // O clique global confirma ao ligar; ao desligar, silêncio.
   };
 
   // Navegação por teclado/controle nos menus principais (início, lobby,
@@ -560,6 +604,7 @@ export function App() {
       if (best) setNavFocus(best);
     };
     const back = () => {
+      if (modalOpen) sfx.back();
       if (confirmLeave) setConfirmLeave(false);
       else if (showHelp) setShowHelp(false);
       else if (showA11y) setShowA11y(false);
@@ -682,6 +727,7 @@ export function App() {
           </p>
           <button
             type="button"
+            data-sfx="back"
             onClick={() => exitToHome()}
             className="mt-2 px-4 py-2 text-sm font-black underline"
           >
@@ -697,6 +743,7 @@ export function App() {
           <div className="flex flex-wrap justify-center gap-2.5">
             <button
               type="button"
+              data-sfx="back"
               onClick={() => exitToHome(session.code)}
               className="comic-btn font-display rounded-2xl px-6 py-3 text-lg"
               style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
@@ -705,6 +752,7 @@ export function App() {
             </button>
             <button
               type="button"
+              data-sfx="back"
               onClick={() => exitToHome()}
               className="comic-btn font-display rounded-2xl px-6 py-3 text-lg"
               style={{ background: "#ffffff", color: "#141414" }}
@@ -917,10 +965,11 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   }
 }
 
-function IconBtn(props: { label: string; onClick: () => void; children: React.ReactNode }) {
+function IconBtn(props: { label: string; onClick: () => void; sfx?: string; children: React.ReactNode }) {
   return (
     <button
       type="button"
+      data-sfx={props.sfx}
       aria-label={props.label}
       title={props.label}
       onClick={props.onClick}
@@ -1896,6 +1945,7 @@ function Lobby(props: {
         </button>
         <button
           type="button"
+          data-sfx="back"
           onClick={props.onLeave}
           className="comic-chip rounded-full px-4 py-2 text-sm font-black"
           style={{ color: "var(--danger)" }}
@@ -2013,6 +2063,7 @@ function Table(props: {
   const remainingS = remainingMs === null ? null : Math.min(room.turnMs / 1000, Math.ceil(remainingMs / 1000));
   const timePct = remainingMs === null ? 0 : Math.min(100, (remainingMs / room.turnMs) * 100);
   const urgent = remainingS !== null && remainingS <= 5;
+  // Timer é só visual: nenhum som de relógio, tic-tac ou sino.
 
   // Cartas do momento: quem está no topo da vaza agora. Duas ou mais no
   // topo = empate a caminho: a vaza acumula no pote em vez de ser entregue.
@@ -2132,7 +2183,9 @@ function Table(props: {
       winnerId: lt.winnerId,
     });
     setFlyActive(false);
-    sfx.collect();
+    // Empate voa pro pote com o som do empate; vaza ganha, o recolhida.
+    if (lt.tied) sfx.tie();
+    else sfx.collect();
     const raf = requestAnimationFrame(() => requestAnimationFrame(() => setFlyActive(true)));
     const t = window.setTimeout(() => {
       setTrickFly(null);
@@ -2216,7 +2269,8 @@ function Table(props: {
     }
     setDealFly({ cards, fromX: tableRect.left + 44, fromY: tableRect.top + 56 });
     setDealActive(false);
-    sfx.shuffle();
+    // Distribuindo: um som por carta, no ritmo do voo de cada uma.
+    sfx.deal(cards.length);
     requestAnimationFrame(() => requestAnimationFrame(() => setDealActive(true)));
     if (dealTimer.current) window.clearTimeout(dealTimer.current);
     dealTimer.current = window.setTimeout(() => setDealFly(null), cards.length * 60 + 700);
@@ -2292,7 +2346,11 @@ function Table(props: {
       (t) => !seenPlayIds.current?.has(t.card.id) && t.playerId !== room.you.playerId,
     );
     seenPlayIds.current = currentIds;
-    if (fresh.length === 0 || reducedMotion() || room.status !== "playing") return;
+    if (fresh.length === 0 || room.status !== "playing") return;
+    if (reducedMotion()) {
+      fresh.forEach((_, i) => sfx.flip(i * 0.07));
+      return;
+    }
     const flies: OppFly[] = [];
     fresh.forEach((play, i) => {
       const seat = rootRef.current
@@ -2312,10 +2370,14 @@ function Table(props: {
         tilt: i % 2 === 0 ? -7 : 7,
       });
     });
-    if (flies.length === 0) return;
+    if (flies.length === 0) {
+      fresh.forEach((_, i) => sfx.flip(i * 0.07));
+      return;
+    }
     setOppFly((prev) => [...prev.filter((f) => !flies.some((n) => n.key === f.key)), ...flies]);
     setOppFlyActive(false);
-    sfx.flip();
+    // Pouso sincronizado: o voo dura 380ms; o som chega com a carta.
+    flies.forEach((f) => sfx.flip(0.3 + f.delay / 1000));
     requestAnimationFrame(() => requestAnimationFrame(() => setOppFlyActive(true)));
     const t = window.setTimeout(() => {
       setOppFly((prev) => prev.filter((f) => !flies.some((n) => n.key === f.key)));
@@ -2470,6 +2532,7 @@ function Table(props: {
         <div className="absolute left-3 top-3 flex flex-col items-center gap-1.5 sm:left-5 sm:top-5 lg:origin-top-left lg:scale-110">
           <button
             type="button"
+            data-sfx="none"
             onClick={() => myTurn && room.you.canDraw && props.onDraw()}
             disabled={!myTurn || !room.you.canDraw || props.drawing}
             aria-label={room.you.canDraw && myTurn ? `Comprar até achar o naipe (${room.deckCount} cartas no baralho)` : `Baralho com ${room.deckCount} cartas`}
@@ -2724,6 +2787,7 @@ function Table(props: {
         {myTurn && room.you.canDraw && (
           <button
             type="button"
+            data-sfx="none"
             onClick={props.onDraw}
             disabled={props.drawing}
             className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:px-4 min-[420px]:text-sm"
@@ -2735,6 +2799,7 @@ function Table(props: {
         {myTurn && room.you.canCollect && (
           <button
             type="button"
+            data-sfx="none"
             onClick={props.onCollect}
             aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`}
             className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide min-[420px]:px-4 min-[420px]:text-sm"
@@ -2747,6 +2812,7 @@ function Table(props: {
         {myTurn && playableJoker && (
           <button
             type="button"
+            data-sfx="none"
             onClick={() => props.onPlay(playableJoker.id)}
             aria-label="Usar o coringa agora"
             className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide min-[420px]:px-4 min-[420px]:text-sm"
@@ -3202,6 +3268,7 @@ function Hand(props: {
           const quick = Date.now() - g.startAt < 450 && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 12;
           if (g.mode === "pending" && quick) {
             const card = hand[g.startIdx];
+            if (card && props.myTurn && !isPlayable(card)) sfx.invalid();
             if (isPlayable(card)) {
               const origin = cardOrigin(card.id) ?? { x: e.clientX, y: e.clientY, w };
               sfx.lift();
@@ -3786,6 +3853,7 @@ function FinishedPanel(props: {
           </button>
           <button
             type="button"
+            data-sfx="back"
             disabled={props.busy}
             onClick={props.onLeave}
             aria-label="Encerrar e voltar ao início"
@@ -3813,7 +3881,7 @@ function Modal(props: { title: string; onClose: () => void; children: React.Reac
       <div className="comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-y-auto rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]">
         <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
           <h2 className="font-display min-w-0 break-words text-xl uppercase leading-tight min-[420px]:text-2xl">{props.title}</h2>
-          <IconBtn label="Fechar" onClick={props.onClose}>
+          <IconBtn label="Fechar" sfx="back" onClick={props.onClose}>
             <Icon name="x" />
           </IconBtn>
         </div>
@@ -4002,6 +4070,7 @@ function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel
       <div className="mt-4 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
         <button
           type="button"
+          data-sfx="back"
           data-nav-primary="true"
           onClick={props.onCancel}
           className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3.5 text-base uppercase leading-tight min-[420px]:px-4 min-[420px]:text-lg"
@@ -4011,6 +4080,7 @@ function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel
         </button>
         <button
           type="button"
+          data-sfx="back"
           disabled={props.busy}
           onClick={props.onConfirm}
           aria-label="Confirmar: sair da partida"
