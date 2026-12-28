@@ -3829,7 +3829,7 @@ function SeatChip({
     <div
       ref={chipRef}
       data-seat={player.id}
-      className={`relative flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3${receiving ? " anim-seat-pop" : ""}`}
+      className={`relative flex min-h-[44px] shrink-0 items-center gap-2 rounded-full px-[14px] py-[6px]${receiving ? " anim-seat-pop" : ""}`}
       style={{
         background: isTurn ? "var(--accent)" : "#ffffff",
         color: isTurn ? "var(--accent-ink)" : "#141414",
@@ -3842,9 +3842,11 @@ function SeatChip({
       {isTurn && <TurnBar timePct={timePct} urgent={urgent} w={chipSize.w} h={chipSize.h} />}
       <Avatar player={player} size={24} />
       {/* Sem teto de largura nem truncar: nome (até 9 letras) e "mão N"
-          sempre inteiros; a box cresce e a fileira quebra de linha. */}
+          sempre inteiros; a box cresce e a fileira quebra de linha.
+          Padding lateral igual dos dois lados (14px): avatar, nome e
+          moeda nunca encostam na borda, com ou sem moeda de líder. */}
       <span className="shrink-0 leading-none">
-        <span className="flex items-center gap-1">
+        <span className="flex items-center gap-1.5">
           <span className="whitespace-nowrap text-xs font-black">{isMe ? "Você" : player.name}</span>
           {isLeader && (
             <span role="img" aria-label="Líder nos pontos" className="inline-flex shrink-0">
