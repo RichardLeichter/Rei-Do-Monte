@@ -4,7 +4,6 @@ import { api, type ApiResponse } from "./api";
 import {
   CardBack,
   CardFace,
-  CoverSideCard,
   CrownMark,
   Lightning,
   SizedCard,
@@ -1264,26 +1263,24 @@ function Home(props: {
             )}
           </div>
         </div>
-        {/* Leque igual ao da capa: fundo com meio-tom, laterais rosa
-            com degradê amarelo e a carta da coroa amarela no centro. */}
-        <div aria-hidden className="hero-fan relative mx-auto w-full max-w-[430px] px-2 py-4 lg:py-8">
-          <div className="hero-cover" />
-          <div className="relative flex items-end justify-center px-4 py-3">
-            <div className="hero-card" style={{ transform: "rotate(-15deg) translateY(16px)", marginRight: -38, zIndex: 1 }}>
-              <SizedCard width={118}>
-                <CoverSideCard />
-              </SizedCard>
-            </div>
-            <div className="hero-card" style={{ zIndex: 3 }}>
-              <SizedCard width={142}>
-                <CardBack />
-              </SizedCard>
-            </div>
-            <div className="hero-card" style={{ transform: "rotate(15deg) translateY(16px)", marginLeft: -38, zIndex: 2 }}>
-              <SizedCard width={118}>
-                <CoverSideCard />
-              </SizedCard>
-            </div>
+        <div aria-hidden className="hero-fan relative mx-auto flex items-end justify-center py-2 lg:py-6">
+          <div className="hero-card" style={{ transform: "rotate(-14deg) translateY(14px)", marginRight: -34, zIndex: 1 }}>
+            <SizedCard width={118}>
+              <CardBack />
+            </SizedCard>
+          </div>
+          <div className="hero-card" style={{ transform: "rotate(-2deg)", zIndex: 3 }}>
+            <SizedCard width={138}>
+              <CardFace card={{ id: "hero-ace", suit: "spades", rank: 14 }} />
+            </SizedCard>
+          </div>
+          <div className="hero-card" style={{ transform: "rotate(13deg) translateY(16px)", marginLeft: -34, zIndex: 2 }}>
+            <SizedCard width={118}>
+              <CardFace card={{ id: "hero-joker", suit: null, rank: 15 }} />
+            </SizedCard>
+          </div>
+          <div className="absolute -top-1 left-1/2 z-[4] -translate-x-1/2">
+            <CrownMark size={54} />
           </div>
         </div>
       </section>

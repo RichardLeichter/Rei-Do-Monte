@@ -69,21 +69,11 @@
   --deck-face: #fff8ec;
   --deck-face-2: #ffeecf;
   --deck-dark: #16233f;
-  --deck-red: #d90429;
+  --deck-red: #f43f5e;
   --deck-accent: #ffd21f;
   --deck-accent2: #ff6fa5;
-  /* Capa do documento: verso amarelo chapado + coroa preta; frente
-     rosa chiclete com degradê amarelo no topo e meio-tom. */
-  --deck-back: #ffd21f;
-  --deck-back-2: #ffd21f;
-  --deck-back-ink: #141414;
-  --deck-back-dot: rgba(255, 111, 165, 0.4);
-  --deck-front-top: #ffd21f;
-  --deck-front: #ff6fa5;
-  --deck-front-dot: rgba(255, 255, 255, 0.3);
-  --cover-bg: #1296e0;
-  --cover-dot-a: rgba(255, 111, 165, 0.95);
-  --cover-dot-b: rgba(255, 210, 31, 0.95);
+  --deck-back: #1296e0;
+  --deck-back-2: #0b6fae;
   --deck-wave: #ff87b3;
   --deck-bolt: #ffd21f;
 }
@@ -104,15 +94,7 @@
   --deck-accent: #ffd21f;
   --deck-accent2: #1296e0;
   --deck-back: #ff6fa5;
-  --deck-back-2: #ff6fa5;
-  --deck-back-ink: #141414;
-  --deck-back-dot: rgba(255, 210, 31, 0.55);
-  --deck-front-top: #ffd21f;
-  --deck-front: #7fd4ff;
-  --deck-front-dot: rgba(255, 255, 255, 0.4);
-  --cover-bg: #ff7cab;
-  --cover-dot-a: rgba(255, 255, 255, 0.55);
-  --cover-dot-b: rgba(255, 210, 31, 0.65);
+  --deck-back-2: #f43f7f;
   --deck-wave: #1296e0;
   --deck-bolt: #ffd21f;
 }
@@ -129,19 +111,11 @@
   --accent3: #ffd21f;
   --title: #141414;
   --deck-face-2: #fff3c4;
-  --deck-red: #d90429;
+  --deck-red: #f43f5e;
   --deck-accent: #ff6fa5;
   --deck-accent2: #1296e0;
-  --deck-back: #ff6fa5;
-  --deck-back-2: #ff6fa5;
-  --deck-back-ink: #141414;
-  --deck-back-dot: rgba(255, 210, 31, 0.55);
-  --deck-front-top: #ff6fa5;
-  --deck-front: #ffd21f;
-  --deck-front-dot: rgba(255, 111, 165, 0.35);
-  --cover-bg: #ffd21f;
-  --cover-dot-a: rgba(255, 111, 165, 0.55);
-  --cover-dot-b: rgba(18, 150, 224, 0.45);
+  --deck-back: #ffd21f;
+  --deck-back-2: #f5b301;
   --deck-wave: #ff87b3;
   --deck-bolt: #1296e0;
 }
@@ -159,19 +133,11 @@
   --title: #ffd21f;
   --deck-face-2: #ffe9d6;
   --deck-dark: #10142e;
-  --deck-red: #8f0026;
+  --deck-red: #fb4d6d;
   --deck-accent: #ffd21f;
   --deck-accent2: #ff6fa5;
-  --deck-back: #ffe600;
-  --deck-back-2: #ffe600;
-  --deck-back-ink: #141414;
-  --deck-back-dot: rgba(255, 46, 136, 0.45);
-  --deck-front-top: #ffe600;
-  --deck-front: #ff2e88;
-  --deck-front-dot: rgba(255, 255, 255, 0.32);
-  --cover-bg: #10142e;
-  --cover-dot-a: rgba(255, 46, 136, 0.65);
-  --cover-dot-b: rgba(255, 230, 0, 0.6);
+  --deck-back: #1b2350;
+  --deck-back-2: #10142e;
   --deck-wave: #ff6fa5;
   --deck-bolt: #ffd21f;
 }
@@ -207,18 +173,8 @@
   --deck-accent2: #b9b2a2;
   --deck-skin: #fffdf6;
   --deck-skin-shade: #ded7c6;
-  /* Verso em tinta preta com a coroa em amarelo (destaque); frente em
-     papel com degradê amarelo só no topo e meio-tom de tinta. */
-  --deck-back: #171717;
-  --deck-back-2: #171717;
-  --deck-back-ink: #ffd21f;
-  --deck-back-dot: rgba(255, 255, 255, 0.16);
-  --deck-front-top: #ffe98a;
-  --deck-front: #fffdf6;
-  --deck-front-dot: rgba(17, 17, 17, 0.14);
-  --cover-bg: #171717;
-  --cover-dot-a: rgba(255, 255, 255, 0.35);
-  --cover-dot-b: rgba(255, 210, 31, 0.55);
+  --deck-back: #1a1a1a;
+  --deck-back-2: #000000;
   --deck-wave: #ffffff;
   --deck-bolt: #ffd21f;
 }
@@ -641,38 +597,6 @@ a:focus-visible {
 /* Prévia de outro estilo dentro do Nanquim mantém a cor dela. */
 [data-theme]:not([data-theme="nanquim"]) .rdm-card { filter: none; }
 [data-theme]:not([data-theme="nanquim"]) .rdm-card::after { content: none; }
-
-/* Herói como a capa: fundo da paleta com meio-tom de duas cores
-   atrás do leque (rosa/amarelo no padrão). */
-.hero-cover {
-  position: absolute;
-  inset: 0;
-  border: 3.5px solid var(--ink-line);
-  border-radius: 22px;
-  background-color: var(--cover-bg);
-  box-shadow: 4px 4px 0 rgba(10, 10, 10, 0.85);
-  overflow: hidden;
-}
-/* Meio-tom da capa: pontos grandes rosa descendo do topo e amarelos
-   subindo da base, sumindo no meio azul. */
-.hero-cover::before,
-.hero-cover::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-size: 17px 17px;
-}
-.hero-cover::before {
-  background-image: radial-gradient(circle, var(--cover-dot-a) 3.4px, transparent 4.4px);
-  -webkit-mask-image: linear-gradient(180deg, black 0%, transparent 62%);
-  mask-image: linear-gradient(180deg, black 0%, transparent 62%);
-}
-.hero-cover::after {
-  background-image: radial-gradient(circle, var(--cover-dot-b) 3.4px, transparent 4.4px);
-  background-position: 8.5px 8.5px;
-  -webkit-mask-image: linear-gradient(0deg, black 0%, transparent 62%);
-  mask-image: linear-gradient(0deg, black 0%, transparent 62%);
-}
 
 /* ---------- Menus dinâmicos: nada estoura a largura ----------
    Em qualquer tela (celular pequeno/grande, fonte ampliada do sistema,
