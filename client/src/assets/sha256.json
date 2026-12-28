@@ -6,7 +6,7 @@
   "icon-256.png": "d375013ea0c79476f12bd688ebdd30f78eb589e1e3f03b24dace9d986daaa22a",
   "logo-nanquim.webp": "1a7dce8446901a31e61faceb928890dac704da2644821f231e18a70dd852736d",
   "logo-noturno.webp": "ea0b9af69ae0b106db031801b1e6a96a83383b5e0b4328137859eeac2b3f54ec",
-  "logo-pop.webp": "a1cf733d499c2a1f45408f5c15720465ce08a2f522fdc7f24a60a69664d0281b",
+  "logo-pop.webp": "e2fc72c84cd0c00a78d5d5c59ccde287d95676cf3c1ed12b320bf50a10ca3c94",
   "taca-nanquim.webp": "a0e3467123b28aeaf6874b30adb3f8912e13bb6b771eb406b195ddece25dee77",
   "taca-noturno.webp": "caa77be46158db5fa3d9999817b955d672fdba5ba20f528ce591a10e546be0a7",
   "taca-pop.webp": "e43c59de23aafde9f7627670e69f68703868d97774a6a6b0b940b8453502dd0a",
@@ -27,5 +27,6 @@
   "cards/pop-rainha.webp": "7a0c91655ef6781134146b37eb9d92787c50cec2580325f61b980405d57062f3",
   "cards/pop-rei.webp": "ced41241434968c9df8395bb1ec15c0d4307c85e529de2c8f439c91d07a3560c",
   "cards/pop-valete.webp": "2e757fc10f24af00e43440f1cb55c979bb23bdb5ecdf19009ed81bc3dc63312b",
-  "cards/pop-verso.webp": "e5c43fcf06cf6102c49b0f6db9863cd5bb981ac9d66506b6b3853618caa5acf5"
+  "cards/pop-verso.webp": "e5c43fcf06cf6102c49b0f6db9863cd5bb981ac9d66506b6b3853618caa5acf5",
+  "moeda-coroa.webp": "2c036e0e0a6e5fdbe9774950eba4df729f388285e499057f00f0f0a8acbe75f4"
 }

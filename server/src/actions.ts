@@ -45,7 +45,7 @@ import {
   type ThemeId,
 } from "./game";
 
-const themeSchema = z.enum(["monte", "nanquim", "neon"]);
+const themeSchema = z.enum(["monte", "nanquim"]);
 /** Entrada aceita temas antigos/removidos e entrega o substituto (themeOf). */
 const themeInputSchema = z
   .enum(["monte", "marmore", "taverna", "neon", "nanquim", "pergaminho"])
@@ -100,6 +100,10 @@ const roomViewSchema = z.object({
     })
     .nullable(),
   potCount: z.number(),
+  /** Quem passou nesta vaza (sem o naipe, baralho esgotado). */
+  passedIds: z.array(z.string()),
+  /** Quem recolhe a vaza no fim se ninguém depois dele tiver o naipe. */
+  pendingCollectorId: z.string().nullable(),
   /** Pontos que o pote vale (coringa maluco: coringa no pote vale 2). */
   potPoints: z.number(),
   potLeaderId: z.string().nullable(),
@@ -197,6 +201,8 @@ function buildView(state: GameState, me: PlayerT): RoomView {
         }
       : null,
     potCount: state.pot?.length ?? 0,
+    passedIds: state.passedIds ?? [],
+    pendingCollectorId: state.pendingCollectorId ?? null,
     potPoints: pointsForPlays(state, potOf(state)),
     potLeaderId: state.potLeaderId ?? null,
     winners: state.winners,
@@ -612,7 +618,7 @@ export const Actions = {
   }),
 
   drawCard: defineAction({
-    description: "Compra de uma vez até achar o naipe (imediato na sua vez); a carta do naipe fica forçada. Se o baralho esgotar sem o naipe, recolha a vaza. Retry seguro.",
+    description: "Compra de uma vez até achar o naipe (imediato na sua vez); a carta do naipe fica forçada. Se o baralho esgotar sem o naipe, passe a vaza: ela continua até todos jogarem e você só recolhe se ninguém depois tiver o naipe. Retry seguro.",
     request: z.object({ code: codeSchema, token: tokenSchema, actionId: z.string().max(64).optional() }),
     response: z.object({
       ok: z.boolean(),
@@ -663,7 +669,7 @@ export const Actions = {
   }),
 
   collectTrick: defineAction({
-    description: "Baralho esgotado e sem o naipe na vez: recolhe as cartas da vaza (e o pote acumulado de empates, se houver) somando 1 ponto por carta e abre outra com outro naipe; se alguém já zerou a mão nesta vaza, recolher encerra a partida.",
+    description: "Baralho esgotado e sem o naipe na vez: passa a vaza, que continua até todos jogarem — se alguém depois tiver o naipe, a maior carta fica com a vaza; se ninguém mais tiver, as cartas (e o pote acumulado) vão pros pontos de quem passou primeiro, que abre outra. Sendo o último a jogar, recolhe na hora; se alguém já zerou a mão nesta vaza, a recolhida encerra a partida.",
     request: z.object({ code: codeSchema, token: tokenSchema, actionId: z.string().max(64).optional() }),
     response: z.object({ ok: z.boolean(), error: z.string().nullable(), room: roomViewSchema.nullable() }),
     async handler(ctx, args) {
@@ -828,6 +834,8 @@ export const Actions = {
       state.status = "lobby";
       state.deck = [];
       state.trick = [];
+      state.passedIds = [];
+      state.pendingCollectorId = null;
       state.pot = [];
       state.potLeaderId = null;
       state.lastTrick = null;

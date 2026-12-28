@@ -47,6 +47,7 @@ try {
   // Sem manifest o jogo abre igual; o favicon já está posto.
 }
 
+
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {
   throw new Error("missing generated space root element");

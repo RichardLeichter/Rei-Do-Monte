@@ -41,7 +41,7 @@
 
 /* Rei do Monte — pop art de quadrinhos, layout limpo.
    Azul vivo, rosa chiclete, amarelo chapado, tinta preta grossa,
-   meio-tom discreto e raios como acento. Três estilos, um sistema. */
+   meio-tom discreto e raios como acento. Dois estilos, um sistema. */
 
 [data-theme] {
   -webkit-tap-highlight-color: transparent;
@@ -51,6 +51,7 @@
   --panel: #fff8ec;
   --panel-ink: #171410;
   --muted: #6b6252;
+  --ink-soft: #3d372c;
   --chip: #ffffff;
   --danger: #d92b3a;
   --on-ink: var(--accent);
@@ -75,32 +76,6 @@
   --deck-back: #1296e0;
   --deck-back-2: #0b6fae;
   --deck-wave: #ff87b3;
-  --deck-bolt: #ffd21f;
-}
-
-/* Noturno: neon escuro pra jogar à noite — mesa quase preta, cartas
-   escuras com naipes em rosa/ciano legíveis, brilho contido pra não
-   cansar o olho. */
-[data-theme="neon"] {
-  --page: #0a0d24;
-  --page-ink: #ffffff;
-  --page-dim: rgba(255, 255, 255, 0.78);
-  --dot: rgba(255, 255, 255, 0.1);
-  --felt: #11163a;
-  --felt-dot: rgba(255, 255, 255, 0.09);
-  --accent: #ffd21f;
-  --accent2: #ff4fa3;
-  --accent3: #22b8f0;
-  --title: #ffd21f;
-  --deck-face: #141a3d;
-  --deck-face-2: #0d1128;
-  --deck-dark: #2fd4f2;
-  --deck-red: #ff4fa3;
-  --deck-accent: #ffd21f;
-  --deck-accent2: #ff4fa3;
-  --deck-back: #171d47;
-  --deck-back-2: #0b0f2e;
-  --deck-wave: #ff4fa3;
   --deck-bolt: #ffd21f;
 }
 
@@ -335,16 +310,56 @@ a:focus-visible {
 }
 .anim-pot-alert { animation: pot-alert 0.9s ease-in-out infinite; }
 
-/* Coroa viva do líder: balança e brilha no chip */
-@keyframes crown-live {
+/* Carregamento: raio balança enquanto entra na sala (a moeda do líder é imóvel) */
+@keyframes loading-pulse {
   0%, 100% { transform: translateY(0) rotate(-7deg) scale(1); }
   50% { transform: translateY(-2.5px) rotate(7deg) scale(1.18); }
 }
-.anim-crown-live {
+.anim-loading-pulse {
   display: inline-flex;
-  animation: crown-live 1.15s ease-in-out infinite;
+  animation: loading-pulse 1.15s ease-in-out infinite;
   filter: drop-shadow(0 0 4px var(--accent));
   transform-origin: 50% 85%;
+}
+
+/* Slider de volume: trilho grosso e botão grande, fácil no dedo */
+.vol-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 34px;
+  background: transparent;
+  cursor: pointer;
+}
+.vol-slider::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 999px;
+  background: #efe6cf;
+  border: 2.5px solid var(--ink-line);
+}
+.vol-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -11.5px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 3px solid var(--ink-line);
+  box-shadow: 2px 2px 0 rgba(10, 10, 10, 0.8);
+}
+.vol-slider::-moz-range-track {
+  height: 12px;
+  border-radius: 999px;
+  background: #efe6cf;
+  border: 2.5px solid var(--ink-line);
+}
+.vol-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 3px solid var(--ink-line);
+  box-shadow: 2px 2px 0 rgba(10, 10, 10, 0.8);
 }
 
 /* Mesa como alvo do arraste */
@@ -356,7 +371,7 @@ a:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .anim-card-in, .anim-deal-in, .anim-pop-in, .anim-winning,
-  .flip3d, .anim-seat-pop, .anim-pts-rise, .anim-pot-alert, .anim-drop-hint, .anim-crown-live { animation: none; }
+  .flip3d, .anim-seat-pop, .anim-pts-rise, .anim-pot-alert, .anim-drop-hint, .anim-loading-pulse { animation: none; }
   .flip3d { transform: rotateY(180deg); }
   .comic-btn, .comic-input, .pop-page, .table-felt { transition: none; }
 }
@@ -455,9 +470,26 @@ a:focus-visible {
   z-index: 5;
 }
 
+/* Cartas do herói flutuando: sobe/desce suave com leve balanço, cada
+   uma no seu ritmo. Anima o miolo (SizedCard) pra não brigar com o
+   rotate/translate inline do leque; aria-hidden e sem clique, então
+   não atrapalha leitura nem toque. */
+@keyframes hero-float {
+  0%, 100% { transform: translateY(0) rotate(-1.1deg); }
+  50% { transform: translateY(-9px) rotate(1.1deg); }
+}
+.hero-fan .hero-card > div {
+  animation: hero-float 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+.hero-fan .hero-card:nth-child(1) > div { animation-duration: 5.4s; animation-delay: -1.2s; }
+.hero-fan .hero-card:nth-child(2) > div { animation-duration: 4.2s; animation-delay: -2.6s; }
+.hero-fan .hero-card:nth-child(3) > div { animation-duration: 5.9s; animation-delay: -0.4s; }
+
 @media (prefers-reduced-motion: reduce) {
   .living-rays, .living-cloud { animation: none; }
   .hero-fan .hero-card { transition: none; }
+  .hero-fan .hero-card > div { animation: none; }
 }
 
 /* ---------- Nanquim: detalhes de tinta ---------- */
@@ -554,15 +586,185 @@ a:focus-visible {
 .anim-suit-out { animation: suit-out 0.42s cubic-bezier(0.55, 0, 0.35, 1) both; }
 
 /* ---------- Acessibilidade ---------- */
-/* Contraste reforçado: textos secundários escuros, sem meio-tom atrás
-   do texto, molduras e foco mais grossos. */
-[data-contrast="high"] {
-  --muted: #2c2820;
-  --page-dim: rgba(20, 20, 20, 0.92);
+/* Fonte maior: SÓ as letras crescem. Nada de escalar o rem da página
+   (isso inflava cartas, mesa e espaçamentos e quebrava o jogo no
+   celular): aqui só as variáveis de tamanho de texto sobem, então
+   cartas, mesa e layout ficam exatamente do mesmo tamanho. */
+[data-font="grande"] {
+  --text-xs: 14px; --text-xs--line-height: 18px;
+  --text-sm: 16.5px; --text-sm--line-height: 23px;
+  --text-base: 19px; --text-base--line-height: 27px;
+  --text-lg: 21px; --text-lg--line-height: 29px;
+  --text-xl: 23.5px; --text-xl--line-height: 31px;
+  --text-2xl: 27px; --text-2xl--line-height: 34px;
+  --text-3xl: 33px; --text-3xl--line-height: 39px;
+  --text-4xl: 39px; --text-4xl--line-height: 43px;
+  --text-5xl: 52px; --text-5xl--line-height: 56px;
+  font-size: 17.5px;
 }
-[data-contrast="high"][data-theme="neon"],
+[data-font="muito-grande"] {
+  --text-xs: 16px; --text-xs--line-height: 20px;
+  --text-sm: 19px; --text-sm--line-height: 26px;
+  --text-base: 22px; --text-base--line-height: 30px;
+  --text-lg: 24px; --text-lg--line-height: 32px;
+  --text-xl: 27px; --text-xl--line-height: 35px;
+  --text-2xl: 31px; --text-2xl--line-height: 38px;
+  --text-3xl: 37px; --text-3xl--line-height: 43px;
+  --text-4xl: 43px; --text-4xl--line-height: 47px;
+  --text-5xl: 56px; --text-5xl--line-height: 60px;
+  font-size: 20px;
+}
+/* Rótulos miúdos em px fixo (chips, placar, selos) também crescem um
+   pouco — sem tocar em carta nenhuma. */
+[data-font="grande"] .text-\[9px\] { font-size: 10.5px; }
+[data-font="grande"] .text-\[10px\] { font-size: 12px; }
+[data-font="grande"] .text-\[11px\] { font-size: 13px; }
+[data-font="grande"] .text-\[12px\] { font-size: 14px; }
+[data-font="grande"] .text-\[13px\] { font-size: 15px; }
+[data-font="grande"] .text-\[15px\] { font-size: 17px; }
+[data-font="muito-grande"] .text-\[9px\] { font-size: 12px; }
+[data-font="muito-grande"] .text-\[10px\] { font-size: 13.5px; }
+[data-font="muito-grande"] .text-\[11px\] { font-size: 15px; }
+[data-font="muito-grande"] .text-\[12px\] { font-size: 16.5px; }
+[data-font="muito-grande"] .text-\[13px\] { font-size: 18px; }
+[data-font="muito-grande"] .text-\[15px\] { font-size: 20px; }
+/* Nome no chip do jogador acompanha a fonte (sem truncar "Duquesa"). */
+[data-font="grande"] .seat-name { max-width: 80px; }
+[data-font="muito-grande"] .seat-name { max-width: 104px; }
+
+/* ---------- Modo noturno/leitura: SÓ a interface amarela ----------
+   Nada de véu/filtro sobre o jogo inteiro (isso amarelava as cartas
+   junto): aqui só a paleta da interface muda — página, mesa, painéis,
+   botões e chips perdem cor e ficam âmbar/suaves, como o modo leitura
+   do celular. As variáveis --deck-* e a arte das cartas NÃO mudam e
+   nenhum ancestral de carta ganha filter, então frente e verso
+   continuam exatamente com a cor normal. O seletor pega também as
+   prévias aninhadas de estilo ([data-theme] dentro da raiz). */
+[data-night="on"] [data-theme="monte"],
+[data-night="on"][data-theme="monte"] {
+  --page: #466f82;
+  --page-ink: #fff6df;
+  --page-dim: rgba(255, 240, 205, 0.9);
+  --dot: rgba(255, 226, 170, 0.13);
+  --felt: #38606f;
+  --felt-dot: rgba(255, 226, 170, 0.12);
+  --panel: #f6e2b2;
+  --panel-ink: #2b2113;
+  --chip: #ffefc9;
+  --muted: #6b5732;
+  --ink-soft: #453719;
+  --accent: #e3ac33;
+  --accent2: #c97a6d;
+  --accent3: #4a7a8c;
+  --title: #e3ac33;
+  --danger: #b84a42;
+  --on-ink: #e3ac33;
+}
+[data-night="on"] [data-theme="nanquim"],
+[data-night="on"][data-theme="nanquim"] {
+  --page: #e6d3a3;
+  --page-ink: #2b2113;
+  --page-dim: rgba(43, 33, 19, 0.78);
+  --dot: rgba(90, 65, 20, 0.13);
+  --felt: #2e2417;
+  --felt-dot: rgba(255, 226, 170, 0.13);
+  --panel: #f6e2b2;
+  --panel-ink: #2b2113;
+  --chip: #ffefc9;
+  --muted: #6b5732;
+  --ink-soft: #453719;
+  --accent: #dda62c;
+  --accent2: #b04a3e;
+  --accent3: #47617f;
+  --title: #dda62c;
+  --danger: #b04a3e;
+  --on-ink: #dda62c;
+}
+/* Superfícies brancas fixas da interface (linhas de menu, placar,
+   chips, botão selecionado) viram creme âmbar — só o fundo muda, o
+   conteúdo (inclusive carta dentro do botão) não é filtrado. O
+   navegador serializa #ffffff inline como rgb(255, 255, 255). */
+[data-night="on"] [style*="background: rgb(255, 255, 255)"] {
+  background: #ffefc9 !important;
+}
+[data-night="on"] [style*="background: rgba(255, 255, 255"] {
+  background: rgba(255, 239, 201, 0.95) !important;
+}
+[data-night="on"] [style*="background: rgb(217, 43, 58)"] {
+  background: #b84a42 !important;
+}
+[data-night="on"] .comic-input,
+[data-night="on"] .speech {
+  background: #ffefc9;
+}
+[data-night="on"] .living-bg {
+  filter: sepia(0.6) saturate(0.55) brightness(0.9);
+}
+/* Logo, taça e moeda são arte da interface (não carta): suavizam junto. */
+[data-night="on"] .night-tint-img {
+  filter: sepia(0.45) saturate(0.65) brightness(0.94);
+}
+
+/* Contraste reforçado DE VERDADE nas letras, ainda mais forte: peso
+   máximo forçado em todo texto da interface (carta fora disso),
+   contorno fino na própria cor engrossando cada letra, preto/branco
+   puros, fundo da página mais escuro no Pop e branco no Nanquim,
+   placeholder preto, desativado sem apagar e sem fundo vivo atrás. */
+[data-contrast="high"] {
+  --ink-line: #000000;
+  --muted: #000000;
+  --ink-soft: #000000;
+  --panel-ink: #000000;
+  --panel: #ffffff;
+  --chip: #ffffff;
+  --accent-ink: #000000;
+  --page-dim: #000000;
+  --dim: #000000;
+  --danger: #c4001d;
+}
 [data-contrast="high"][data-theme="monte"] {
+  --page: #0a5f96;
+  --felt: #074e7d;
+  --page-ink: #ffffff;
   --page-dim: #ffffff;
+  --accent2: #d81b60;
+}
+[data-contrast="high"][data-theme="nanquim"] {
+  --page: #ffffff;
+  --page-ink: #000000;
+  --page-dim: #000000;
+  --felt: #000000;
+}
+[data-contrast="high"] .pop-page *:not(.rdm-card):not(.rdm-card *) {
+  font-weight: 900 !important;
+}
+[data-contrast="high"] .pop-page :where(p, li, button, input, select, textarea, label, figcaption, span, strong, h1, h2, h3, a, footer) {
+  -webkit-text-stroke: 0.24px currentColor;
+}
+/* Título de quadrinhos mantém o contorno preto grosso dele. */
+[data-contrast="high"] .title-pop {
+  -webkit-text-stroke: 2px #000000;
+  text-shadow: 3px 3px 0 #000000;
+}
+@media (max-width: 640px) {
+  [data-contrast="high"] .title-pop { -webkit-text-stroke-width: 1.4px; text-shadow: 2px 2px 0 #000000; }
+}
+[data-contrast="high"] .comic-input {
+  background: #ffffff;
+  color: #000000;
+}
+[data-contrast="high"] .comic-input::placeholder {
+  color: #000000;
+  font-weight: 900;
+  opacity: 1;
+}
+/* Texto branco sobre o azul ganha sombra escura em volta pra saltar. */
+[data-contrast="high"][data-theme="monte"] .pop-page > :where(main, div) :where(p, span, h2, h3, footer, label) {
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.9), 1px 0 0 rgba(0, 0, 0, 0.55), -1px 0 0 rgba(0, 0, 0, 0.55);
+}
+/* Dentro de painel/chip/botão claro o texto é preto puro, sem sombra. */
+[data-contrast="high"] :where(.comic-panel, .comic-chip, .speech) :where(p, span, h2, h3, li, div) {
+  text-shadow: none;
 }
 [data-contrast="high"] .pop-page,
 [data-contrast="high"] .table-felt {
@@ -570,7 +772,8 @@ a:focus-visible {
 }
 [data-contrast="high"] .comic-panel,
 [data-contrast="high"] .comic-btn,
-[data-contrast="high"] .comic-input {
+[data-contrast="high"] .comic-input,
+[data-contrast="high"] .comic-chip {
   border-width: 3.5px;
 }
 [data-contrast="high"] button:focus-visible,
@@ -578,6 +781,33 @@ a:focus-visible {
   outline-width: 4px;
 }
 [data-contrast="high"] .living-bg { display: none; }
+/* Desativado continua legível (nada de letra apagada). */
+[data-contrast="high"] .pop-page button:disabled { opacity: 0.95; }
+[data-contrast="high"] .pop-page input:disabled { opacity: 0.95; }
+/* Noturno + contraste juntos: interface continua âmbar, letra continua
+   máxima (preto/branco puros vencem a paleta suave). */
+[data-night="on"][data-contrast="high"] {
+  --panel: #ffedbe;
+  --chip: #fff3d0;
+  --muted: #000000;
+  --ink-soft: #000000;
+  --panel-ink: #000000;
+}
+[data-night="on"][data-contrast="high"][data-theme="monte"] {
+  --page: #33586a;
+  --felt: #2a4a5a;
+  --page-ink: #ffffff;
+  --page-dim: #ffffff;
+}
+[data-night="on"][data-contrast="high"][data-theme="nanquim"] {
+  --page: #f0dcab;
+  --page-ink: #000000;
+  --page-dim: #000000;
+}
+[data-night="on"][data-contrast="high"] .comic-input,
+[data-night="on"][data-contrast="high"] .speech {
+  background: #fff3d0;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .anim-screen-in, .anim-suit-in, .anim-suit-out { animation: none; }

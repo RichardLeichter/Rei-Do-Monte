@@ -1,9 +1,9 @@
-// Cartas dos três estilos (Pop, Nanquim e Noturno): as figuras da corte,
+// Cartas dos dois estilos (Pop e Nanquim): as figuras da corte,
 // o coringa, o Ás e o verso são arte real recortada das folhas de estilo
 // aprovadas, com o valor e o naipe desenhados nítidos por cima num chip
 // de canto (legível em qualquer tamanho e sempre o naipe certo da carta).
 // Só os números são desenhados em código na paleta do estilo.
-import { createContext, useContext, useId, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 import popValete from "./assets/cards/pop-valete.webp";
 import popRainha from "./assets/cards/pop-rainha.webp";
 import popRei from "./assets/cards/pop-rei.webp";
@@ -16,21 +16,14 @@ import nanquimRei from "./assets/cards/nanquim-rei.webp";
 import nanquimCoringa from "./assets/cards/nanquim-coringa.webp";
 import nanquimAs from "./assets/cards/nanquim-as.webp";
 import nanquimVerso from "./assets/cards/nanquim-verso.webp";
-import noturnoValete from "./assets/cards/noturno-valete.webp";
-import noturnoRainha from "./assets/cards/noturno-rainha.webp";
-import noturnoRei from "./assets/cards/noturno-rei.webp";
-import noturnoCoringa from "./assets/cards/noturno-coringa.webp";
-import noturnoAs from "./assets/cards/noturno-as.webp";
-import noturnoVerso from "./assets/cards/noturno-verso.webp";
 import tacaPop from "./assets/taca-pop.webp";
 import tacaNanquim from "./assets/taca-nanquim.webp";
-import tacaNoturno from "./assets/taca-noturno.webp";
 import logoPop from "./assets/logo-pop.webp";
 import logoNanquim from "./assets/logo-nanquim.webp";
-import logoNoturno from "./assets/logo-noturno.webp";
+import moedaCoroa from "./assets/moeda-coroa.webp";
 
-/** Estilo visual das cartas: Pop (monte), Nanquim ou Noturno (neon). */
-export type CardTheme = "monte" | "nanquim" | "neon";
+/** Estilo visual das cartas: Pop (monte) ou Nanquim. */
+export type CardTheme = "monte" | "nanquim";
 const CardThemeContext = createContext<CardTheme>("monte");
 export function CardThemeProvider({ theme, children }: { theme: CardTheme; children: ReactNode }) {
   return <CardThemeContext.Provider value={theme}>{children}</CardThemeContext.Provider>;
@@ -41,34 +34,30 @@ export function CardThemeProvider({ theme, children }: { theme: CardTheme; child
 const FACE_ART: Record<CardTheme, Record<number, string>> = {
   monte: { 11: popValete, 12: popRainha, 13: popRei, 14: popAs, 15: popCoringa },
   nanquim: { 11: nanquimValete, 12: nanquimRainha, 13: nanquimRei, 14: nanquimAs, 15: nanquimCoringa },
-  neon: { 11: noturnoValete, 12: noturnoRainha, 13: noturnoRei, 14: noturnoAs, 15: noturnoCoringa },
 };
 
 /** Verso aprovado por estilo: Pop coroa amarela com raios, Nanquim
- *  medalhão de tinta, Noturno coroa neon. Vale pro baralho, pras cartas
+ *  medalhão de tinta. Vale pro baralho, pras cartas
  *  dos outros, pra distribuição e pras prévias de estilo. */
 const BACK_ART: Record<CardTheme, string> = {
   monte: popVerso,
   nanquim: nanquimVerso,
-  neon: noturnoVerso,
 };
 
 /** Taça do Campeonato aprovada por estilo: Pop dourada de quadrinhos,
- *  Nanquim gravura em medalhão de papel, Noturno neon. Recortada da folha
+ *  Nanquim gravura em medalhão de papel. Recortada da folha
  *  de modelos com fundo transparente, igual às cartas. */
 const TROPHY_ART: Record<CardTheme, string> = {
   monte: tacaPop,
   nanquim: tacaNanquim,
-  neon: tacaNoturno,
 };
 
-/** Logo "REI DO MONTE" aprovada por estilo (primeiro modelo): Pop amarelo
- *  e rosa com coroa dourada, Nanquim gravura, Noturno neon. Recortada do
- *  painel com fundo transparente; letras conferidas nas três. */
+/** Logo "REI DO MONTE" por estilo: Pop é a arte final estendida pra
+ *  baixo (M inteiro, sem corte) com fundo transparente; Nanquim gravura
+ *  mantém a dele. Letras conferidas nos dois. */
 const LOGO_ART: Record<CardTheme, string> = {
   monte: logoPop,
   nanquim: logoNanquim,
-  neon: logoNoturno,
 };
 
 /** Logo do tema atual, pra home. */
@@ -79,7 +68,7 @@ export function LogoArt({ className, style }: { className?: string; style?: CSSP
       src={LOGO_ART[theme]}
       alt="Rei do Monte"
       draggable={false}
-      className={className}
+      className={`night-tint-img ${className ?? ""}`}
       style={{ display: "block", objectFit: "contain", height: "auto", maxWidth: "100%", ...style }}
     />
   );
@@ -94,6 +83,7 @@ export function TrophyArt({ size = 48, style }: { size?: number; style?: CSSProp
       alt=""
       aria-hidden
       draggable={false}
+      className="night-tint-img"
       style={{
         display: "block",
         height: size,
@@ -163,63 +153,37 @@ export function Lightning({ size = 28, color = "var(--accent)", style }: { size?
 }
 
 /**
- * Coroa do Rei do Monte, redesenhada: cinco pontas com orbes, faixa com
- * joias, brilho no metal e sombra de tinta. Legível do chip do líder
- * (11px) até a tela do vencedor.
+ * Moeda dourada com mini coroa (arte aprovada, estilo desenho antigo,
+ * sem carinha nem mãozinhas): o símbolo de quem está em primeiro —
+ * chip do nome, placar, última vaza, centro da mesa, lobby e vitória.
+ * Recortada com fundo transparente da arte original. Imóvel (sem
+ * animação) e com uma linha preta fina em volta pra destacar o líder.
  */
-export function CrownMark({
+export function CoinMark({
   size = 56,
-  color = "var(--accent)",
   style,
 }: {
   size?: number;
-  color?: string;
   style?: CSSProperties;
 }) {
-  const gid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const ring = Math.min(2.5, Math.max(1, size * 0.05));
   return (
-    <svg
-      viewBox="0 0 120 88"
-      width={size}
-      height={size * 0.733}
+    <img
+      src={moedaCoroa}
+      alt=""
       aria-hidden
-      style={{ display: "block", overflow: "visible", ...style }}
-    >
-      <defs>
-        <linearGradient id={`crown-${gid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.55" />
-          <stop offset="38%" stopColor="#ffffff" stopOpacity="0" />
-          <stop offset="100%" stopColor="#000000" stopOpacity="0.22" />
-        </linearGradient>
-      </defs>
-      {/* pontas */}
-      <path
-        d="M10 62 L16 22 L38 46 L60 14 L82 46 L104 22 L110 62 Z"
-        fill={color}
-        stroke={INK}
-        strokeWidth="5"
-        strokeLinejoin="round"
-      />
-      <path d="M10 62 L16 22 L38 46 L60 14 L82 46 L104 22 L110 62 Z" fill={`url(#crown-${gid})`} />
-      {/* facetas */}
-      <path d="M60 14 L60 62 M38 46 L44 62 M82 46 L76 62" stroke={INK} strokeWidth="2.6" opacity="0.35" fill="none" />
-      <path d="M22 34 L30 52 M98 34 L90 52" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" opacity="0.65" fill="none" />
-      {/* orbes das pontas */}
-      <circle cx="16" cy="17" r="7" fill={color} stroke={INK} strokeWidth="4.4" />
-      <circle cx="60" cy="9" r="8" fill={color} stroke={INK} strokeWidth="4.4" />
-      <circle cx="104" cy="17" r="7" fill={color} stroke={INK} strokeWidth="4.4" />
-      <circle cx="13.5" cy="14.5" r="2" fill="#ffffff" opacity="0.9" />
-      <circle cx="57" cy="6" r="2.4" fill="#ffffff" opacity="0.9" />
-      <circle cx="101.5" cy="14.5" r="2" fill="#ffffff" opacity="0.9" />
-      {/* faixa com joias */}
-      <rect x="10" y="62" width="100" height="15" rx="4" fill={color} stroke={INK} strokeWidth="5" />
-      <rect x="10" y="62" width="100" height="15" rx="4" fill={`url(#crown-${gid})`} />
-      <path d="M60 64.5 L66 69.5 L60 74.5 L54 69.5 Z" fill="var(--deck-red, #f43f5e)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
-      <circle cx="34" cy="69.5" r="4" fill="var(--accent2, #ff6fa5)" stroke={INK} strokeWidth="2.6" />
-      <circle cx="86" cy="69.5" r="4" fill="var(--accent2, #ff6fa5)" stroke={INK} strokeWidth="2.6" />
-      <circle cx="20" cy="69.5" r="2.2" fill={INK} opacity="0.55" />
-      <circle cx="100" cy="69.5" r="2.2" fill={INK} opacity="0.55" />
-    </svg>
+      draggable={false}
+      className="night-tint-img"
+      style={{
+        display: "block",
+        width: size,
+        height: size,
+        objectFit: "contain",
+        borderRadius: "50%",
+        boxShadow: `0 0 0 ${ring}px #111111`,
+        ...style,
+      }}
+    />
   );
 }
 

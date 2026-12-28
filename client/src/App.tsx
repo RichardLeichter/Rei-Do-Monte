@@ -5,7 +5,7 @@ import {
   CardBack,
   CardFace,
   CardThemeProvider,
-  CrownMark,
+  CoinMark,
   Lightning,
   SizedCard,
   LogoArt,
@@ -13,9 +13,19 @@ import {
   SUIT_GLYPH,
   SUIT_NAME,
   cardName,
+  rankLabel,
   type CardData
 } from "./Card";
-import { installUiClicks, setSoundEnabled, sfx, soundEnabled } from "./sound";
+import {
+  getVolumes,
+  installUiClicks,
+  previewVolume,
+  setSoundEnabled,
+  setVolume,
+  sfx,
+  soundEnabled,
+  type VolumeCategory,
+} from "./sound";
 import { storageGet, storageRemove, storageSet } from "./storage";
 
 const FIELDS = { createRoom: { name: {} } };
@@ -27,7 +37,7 @@ type GameMode = Room["mode"];
 
 const MODE_META: { id: GameMode; name: string; short: string; desc: string }[] = [
   { id: "classico", name: "Clássico", short: "Clássico", desc: "Regras originais: 2 a 6 jogadores, mão de 3, coringa opcional e mais forte." },
-  { id: "duplas", name: "Duplas 2×2", short: "Duplas", desc: "4 jogadores, parceiros frente a frente. A coroa é da dupla com mais pontos somados." },
+  { id: "duplas", name: "Duplas 2×2", short: "Duplas", desc: "4 jogadores, parceiros frente a frente. A moeda de líder é da dupla com mais pontos somados." },
   { id: "sem-coringa", name: "Sem coringa", short: "Sem coringa", desc: "Baralhos sem coringas: só o naipe manda, sem carta de fuga." },
   { id: "coringa-maluco", name: "Coringa Maluco", short: "Coringa Maluco", desc: "Cada coringa levado numa vaza, pote ou recolhida vale 2 pontos em vez de 1." },
   { id: "curta", name: "Partida curta", short: "Curta", desc: "1 baralho só e mão inicial de 5 cartas: partida rápida do começo ao fim." },
@@ -105,9 +115,9 @@ function isTransientError(e: unknown): boolean {
 const THEME_META: { id: ThemeId; name: string; short: string; desc: string }[] = [
   { id: "monte", name: "Pop", short: "Pop", desc: "Quadrinhos: azul vivo, rosa chiclete e raio amarelo" },
   { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Gravura em tinta e papel envelhecido" },
-  { id: "neon", name: "Noturno", short: "Noturno", desc: "Neon escuro pra jogar à noite, sem cansar o olho" },
 ];
-/** Preferência salva de tema removido cai pro Pop, sem travar. */
+/** Preferência salva de tema removido cai pro Pop, sem travar
+ *  (inclusive o antigo tema Noturno, "neon"). */
 function normalizeThemePref(saved: string): string {
   if (saved === "pergaminho") return "nanquim";
   return saved === "sala" || THEME_META.some((t) => t.id === saved) ? saved : "monte";
@@ -137,6 +147,15 @@ function loadSession(): Session | null {
 }
 
 type TurnSeconds = 7 | 15;
+
+/** Tamanho da fonte (acessibilidade), guardado no aparelho. Só as
+ *  LETRAS crescem (variáveis --text-* no theme.css): cartas, mesa e
+ *  layout não escalam — escalar o rem da página quebrava o celular. */
+type FontScale = "normal" | "grande" | "muito-grande";
+function loadFontScale(): FontScale {
+  const saved = storageGet("rei-fonte");
+  return saved === "grande" || saved === "muito-grande" ? saved : "normal";
+}
 
 /** Erro de transporte vira português claro, nunca balão em inglês. */
 function friendlyError(e: unknown): string {
@@ -196,24 +215,30 @@ export function App() {
   const [showScore, setShowScore] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showA11y, setShowA11y] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   // Prévia ao vivo do tema: passar sobre um estilo pinta a tela inteira
   // nele; só o toque/clique aplica de verdade.
   const [previewTheme, setPreviewTheme] = useState<ThemeId | null>(null);
   const [contrastHigh, setContrastHigh] = useState(() => storageGet("rei-contraste") === "alto");
-  const [largeFont, setLargeFont] = useState(() => storageGet("rei-fonte") === "grande");
+  const [fontScale, setFontScale] = useState<FontScale>(loadFontScale);
+  // Modo noturno/leitura: paleta âmbar só da interface — as cartas
+  // continuam com a cor normal (não é tema, sem véu sobre elas).
+  const [nightMode, setNightMode] = useState(() => storageGet("rei-noturno") === "ligado");
   const [soundOn, setSoundOn] = useState(soundEnabled());
   // Clique suave em todos os botões/menus + áudio acordado no 1º toque.
   useEffect(() => installUiClicks(), []);
   const toastTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    document.documentElement.style.fontSize = largeFont ? "18px" : "";
-    storageSet("rei-fonte", largeFont ? "grande" : "normal");
-  }, [largeFont]);
+    storageSet("rei-fonte", fontScale);
+  }, [fontScale]);
   useEffect(() => {
     storageSet("rei-contraste", contrastHigh ? "alto" : "normal");
   }, [contrastHigh]);
+  useEffect(() => {
+    storageSet("rei-noturno", nightMode ? "ligado" : "desligado");
+  }, [nightMode]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -421,8 +446,12 @@ export function App() {
       return withRetry(() => api.collectTrick({ ...roomArgs, actionId }));
     },
     onSuccess: (r) => {
-      if (r.ok) sfx.trickWin();
-      else sfx.invalid();
+      // Passou a vaza (ainda tem gente pra jogar): som de passar a vez.
+      // Recolheu de verdade: som de levar a vaza (ou de outro recolher).
+      if (!r.ok) sfx.invalid();
+      else if (r.room?.pendingCollectorId) sfx.passTurn();
+      else if (r.room?.lastTrick?.winnerId && r.room.lastTrick.winnerId !== r.room.you.playerId) sfx.collect();
+      else sfx.trickWin();
       okOrToast(r);
     },
     onError: mutationError,
@@ -567,8 +596,8 @@ export function App() {
   // Navegação por teclado/controle nos menus principais (início, lobby,
   // fim de partida e modais): setas/D-pad/analógico movem um foco bem
   // visível, A/Enter confirma, B/Esc volta (fecha modal ou volta ao topo).
-  const menuNavActive = !session || room?.status === "lobby" || room?.status === "finished" || showRules || showThemes || showScore || showHelp || showA11y || confirmLeave;
-  const modalOpen = showRules || showThemes || showScore || showHelp || showA11y || confirmLeave;
+  const menuNavActive = !session || room?.status === "lobby" || room?.status === "finished" || showRules || showThemes || showScore || showHelp || showA11y || showSettings || confirmLeave;
+  const modalOpen = showRules || showThemes || showScore || showHelp || showA11y || showSettings || confirmLeave;
   useEffect(() => {
     if (!menuNavActive) return;
     const focusables = (): HTMLElement[] =>
@@ -622,6 +651,7 @@ export function App() {
       if (modalOpen) sfx.back();
       if (confirmLeave) setConfirmLeave(false);
       else if (showHelp) setShowHelp(false);
+      else if (showSettings) setShowSettings(false);
       else if (showA11y) setShowA11y(false);
       else if (showRules) setShowRules(false);
       else if (showThemes) { setShowThemes(false); setPreviewTheme(null); }
@@ -691,7 +721,7 @@ export function App() {
       document.querySelectorAll(".nav-focused").forEach((n) => n.classList.remove("nav-focused"));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [menuNavActive, modalOpen, showRules, showThemes, showScore, showHelp, showA11y, confirmLeave]);
+  }, [menuNavActive, modalOpen, showRules, showThemes, showScore, showHelp, showA11y, showSettings, confirmLeave]);
 
   // Na mesa o jogo é preso à tela: nada de rolagem vazia embaixo.
   const inGame = !!session && !!room && room.status !== "lobby";
@@ -703,6 +733,8 @@ export function App() {
     <div
       data-theme={effectiveTheme}
       data-contrast={contrastHigh ? "high" : undefined}
+      data-font={fontScale}
+      data-night={nightMode ? "on" : undefined}
       className={inGame ? "pop-page overflow-hidden" : "pop-page min-h-screen"}
       style={inGame ? { height: "100dvh", overscrollBehavior: "none" } : undefined}
     >
@@ -732,7 +764,7 @@ export function App() {
 
       {session && !room && (roomQuery.isPending || reconnecting) && (
         <main className="anim-screen-in relative z-[1] flex min-h-[70vh] flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="anim-crown-live">
+          <div className="anim-loading-pulse">
             <Lightning size={44} />
           </div>
           <p className="font-display text-xl">
@@ -754,7 +786,7 @@ export function App() {
 
       {session && roomQuery.isError && !room && !reconnecting && (
         <main className="anim-screen-in relative z-[1] mx-auto flex min-h-[70vh] max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
-          <CrownMark size={72} />
+          <CoinMark size={76} />
           <p className="font-semibold">{roomQuery.error instanceof Error ? roomQuery.error.message : "Não deu pra entrar na sala."}</p>
           <div className="flex flex-wrap justify-center gap-2.5">
             <button
@@ -824,15 +856,11 @@ export function App() {
             moveInFlight.current = true;
             collectTrick.mutate();
           }}
-          onScore={() => setShowScore(true)}
-          onThemes={() => setShowThemes(true)}
-          onRules={() => setShowHelp(true)}
+          onSettings={() => setShowSettings(true)}
           onLeave={() => (room.status === "playing" ? setConfirmLeave(true) : leaveRoom.mutate())}
           onRematch={() => startGame.mutate()}
           onPickNextMode={(mode) => configure.mutate({ mode })}
           finishedBusy={startGame.isPending || configure.isPending || leaveRoom.isPending}
-          soundOn={soundOn}
-          onToggleSound={toggleSound}
           showToast={showToast}
         />
       )}
@@ -848,11 +876,37 @@ export function App() {
       )}
       {showA11y && (
         <A11yModal
+          soundOn={soundOn}
           contrastHigh={contrastHigh}
-          largeFont={largeFont}
+          fontScale={fontScale}
+          nightMode={nightMode}
           onContrast={setContrastHigh}
-          onLargeFont={setLargeFont}
+          onFontScale={setFontScale}
+          onNightMode={setNightMode}
           onClose={() => setShowA11y(false)}
+        />
+      )}
+      {showSettings && room && (
+        <SettingsModal
+          room={room}
+          soundOn={soundOn}
+          onToggleSound={toggleSound}
+          contrastHigh={contrastHigh}
+          onContrast={setContrastHigh}
+          fontScale={fontScale}
+          onFontScale={setFontScale}
+          nightMode={nightMode}
+          onNightMode={setNightMode}
+          onScore={() => { setShowSettings(false); setShowScore(true); }}
+          onThemes={() => { setShowSettings(false); setShowThemes(true); }}
+          onHelp={() => { setShowSettings(false); setShowHelp(true); }}
+          onShare={() => { setShowSettings(false); void shareRoom(room.code, showToast); }}
+          onLeave={() => {
+            setShowSettings(false);
+            if (room.status === "playing") setConfirmLeave(true);
+            else leaveRoom.mutate();
+          }}
+          onClose={() => setShowSettings(false)}
         />
       )}
       {confirmLeave && room && (
@@ -899,7 +953,7 @@ export function App() {
 
 /* ---------------- Ícones ---------------- */
 
-type IconName = "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share" | "a11y";
+type IconName = "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share" | "a11y" | "gear";
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const common = {
@@ -964,6 +1018,14 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
           <circle cx="12" cy="4.6" r="1.9" fill="currentColor" stroke="none" />
           <path d="M4 9.2c2.7.7 5.3 1 8 1s5.3-.3 8-1" />
           <path d="M12 10.2v4.3l-2.6 6M12 14.5l2.6 6" />
+        </svg>
+      );
+    case "gear":
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="3.4" />
+          <circle cx="12" cy="12" r="6.4" />
+          <path d="M12 2.6v3.1M12 18.3v3.1M2.6 12h3.1M18.3 12h3.1M5.4 5.4l2.2 2.2M16.4 16.4l2.2 2.2M18.6 5.4l-2.2 2.2M7.6 16.4l-2.2 2.2" />
         </svg>
       );
     case "check":
@@ -1306,7 +1368,7 @@ function Home(props: {
                 props.setName(e.target.value);
                 if (e.target.value.trim()) setNameError("");
               }}
-              placeholder="Ex.: Richard"
+              placeholder="Ex.: seu nome"
               className="comic-input mt-1 w-full min-w-0 px-3 py-2.5 text-base font-semibold min-[420px]:px-4 min-[420px]:text-lg"
             />
             {nameError && (
@@ -1331,9 +1393,6 @@ function Home(props: {
             <SizedCard width={118}>
               <CardFace card={{ id: "hero-joker", suit: null, rank: 15 }} />
             </SizedCard>
-          </div>
-          <div className="absolute -top-1 left-1/2 z-[4] -translate-x-1/2">
-            <CrownMark size={54} />
           </div>
         </div>
       </section>
@@ -1418,12 +1477,14 @@ function Home(props: {
             />
           </div>
           <RitmoPicker value={turnSeconds} onChange={setTurnSeconds} />
+          {/* respiro mínimo acima do botão: nunca encosta na caixa de cima */}
+          <div aria-hidden className="min-h-4 flex-1" />
           <button
             type="button"
             disabled={props.busy}
             onClick={() => withName(() => props.onCreate(effectiveMaxPlayers, effectiveDecks, turnSeconds, mode))}
-            className="comic-btn font-display mt-auto w-full min-w-0 break-words rounded-2xl px-2 py-3.5 text-lg uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:text-xl lg:text-2xl"
-            style={{ background: "var(--accent2)", color: "#ffffff", marginTop: "auto" }}
+            className="comic-btn font-display w-full min-w-0 break-words rounded-2xl px-2 py-3.5 text-lg uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:text-xl lg:text-2xl"
+            style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             {props.busy ? "Criando…" : "Criar sala"}
           </button>
@@ -1477,7 +1538,7 @@ function Home(props: {
             {THEME_META.find((t) => t.id === props.theme)?.name}
           </span>
         </div>
-        <div className="mt-1.5 grid w-full max-w-xl grid-cols-[repeat(5,minmax(0,1fr))] gap-1.5 min-[420px]:gap-2">
+        <div className="mt-1.5 grid w-full max-w-[360px] grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
           {THEME_META.map((t) => (
             <button
               key={t.id}
@@ -1496,8 +1557,8 @@ function Home(props: {
                   : undefined
               }
             >
-              <DeckPreview theme={t.id} width={23} />
-              <span className="font-display mt-1.5 max-w-full truncate text-[11px] min-[420px]:text-xs">{t.short}</span>
+              <DeckPreview theme={t.id} width={36} />
+              <span className="font-display mt-1.5 max-w-full truncate text-sm">{t.short}</span>
               {props.theme === t.id && (
                 <span
                   aria-hidden
@@ -1514,7 +1575,13 @@ function Home(props: {
 
       <footer className="mb-1 mt-4 text-center text-xs font-semibold" style={{ color: "var(--page-dim)" }}>
         Feito por{" "}
-        <a href="https://github.com/RichardLeichter" target="_blank" rel="noreferrer" className="font-black underline">
+        <a
+          href="https://github.com/RichardLeichter"
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Perfil de r_leichter no GitHub"
+          className="font-black underline"
+        >
           r_leichter
         </a>
       </footer>
@@ -1644,7 +1711,7 @@ function ThemeModal(props: {
       >
         <div className="flex items-center justify-between px-3 pt-2">
           <span className="font-display title-pop text-lg">{THEME_META.find((t) => t.id === shown)?.name}</span>
-          <CrownMark size={30} />
+          <CoinMark size={32} />
         </div>
         <CardThemeProvider theme={shown}>
         <div className="table-felt mx-2 mb-3 mt-1 flex flex-wrap items-end justify-center gap-1.5 rounded-2xl px-2 py-2.5 min-[420px]:mx-3 min-[420px]:gap-2 min-[420px]:px-3">
@@ -1672,7 +1739,7 @@ function ThemeModal(props: {
           {props.followingRoom && <Icon name="check" size={18} />}
         </button>
       )}
-      <div className="grid grid-cols-3 gap-2 min-[420px]:gap-3">
+      <div className="grid grid-cols-2 gap-2 min-[420px]:gap-3">
         {THEME_META.map((t) => (
           <button
             key={t.id}
@@ -1745,7 +1812,7 @@ function Lobby(props: {
   return (
     <main className="anim-screen-in relative z-[1] mx-auto w-full min-w-0 max-w-xl px-3 pb-10 pt-5 min-[420px]:px-4 sm:pt-6 lg:max-w-3xl">
       <div className="flex flex-col items-center text-center">
-        <CrownMark size={64} />
+        <CoinMark size={68} />
         <h1 className="font-display title-pop mt-2 -rotate-1 break-words text-[clamp(30px,9vw,36px)] leading-tight lg:text-5xl">Sala de espera</h1>
         <p className="mt-2 text-sm font-bold" role="status" style={{ color: "var(--page-dim)" }}>
           Modo {meta.name} — {meta.desc}
@@ -2005,15 +2072,12 @@ function Table(props: {
   onDraw: () => void;
   drawing: boolean;
   onCollect: () => void;
-  onScore: () => void;
-  onThemes: () => void;
-  onRules: () => void;
+  /** Engrenagem: placar, estilo, som, fonte, contraste, modo noturno, ajuda e sair. */
+  onSettings: () => void;
   onLeave: () => void;
   onRematch: () => void;
   onPickNextMode: (mode: GameMode) => void;
   finishedBusy: boolean;
-  soundOn: boolean;
-  onToggleSound: () => void;
   showToast: (m: string) => void;
 }) {
   const { room } = props;
@@ -2026,7 +2090,7 @@ function Table(props: {
   const myTurn = room.turnId === room.you.playerId && room.status === "playing";
   const playableJoker = room.you.hand.find((c) => c.suit === null && room.you.playableIds.includes(c.id));
   const maxPile = Math.max(0, ...room.players.map((p) => p.pile));
-  // Coroa viva: quem está sozinho no topo tinge a mesa de leve. Nas
+  // Moeda viva: quem está sozinho no topo tinge a mesa de leve. Nas
   // duplas vale o total da dupla; na sobrevivência, quem tem mais cartas.
   const teamTotals: [number, number] = [0, 0];
   for (const p of room.players) if (p.team === 0 || p.team === 1) teamTotals[p.team] += p.pile;
@@ -2072,7 +2136,8 @@ function Table(props: {
       : null;
   const remainingS = remainingMs === null ? null : Math.min(room.turnMs / 1000, Math.ceil(remainingMs / 1000));
   const timePct = remainingMs === null ? 0 : Math.min(100, (remainingMs / room.turnMs) * 100);
-  const urgent = remainingS !== null && remainingS <= 5;
+  const urgent =
+    remainingMs !== null && remainingMs < (room.turnMs <= 7000 ? 3000 : 5000);
   // Timer é só visual: nenhum som de relógio, tic-tac ou sino.
 
   // Cartas do momento: quem está no topo da vaza agora. Duas ou mais no
@@ -2099,6 +2164,20 @@ function Table(props: {
     ? room.players.find((p) => p.id === room.zeroedById)
     : undefined;
   const finalTrick = room.status === "playing" && !!zeroedPlayer;
+  // Quem passou sem o naipe e recolhe no fim se ninguém depois tiver.
+  const pendingCollector = room.pendingCollectorId
+    ? room.players.find((x) => x.id === room.pendingCollectorId)
+    : undefined;
+  // Quantos ainda devem carta nesta vaza depois de mim (pra saber se
+  // passar continua a vaza ou se recolho na hora, sendo o último).
+  const owingAfterMe = room.players.filter(
+    (x) =>
+      !x.spectating &&
+      x.id !== room.you.playerId &&
+      x.handCount > 0 &&
+      !room.trick.some((t) => t.playerId === x.id) &&
+      !room.passedIds.includes(x.id),
+  ).length;
 
   /* Transição do naipe gigante: ao trocar de vaza/naipe, o naipe antigo
      gira pra fora enquanto o novo gira pra dentro (rápido, sem travar). */
@@ -2451,26 +2530,16 @@ function Table(props: {
           <span className="hidden lg:inline"> · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"}</span>
         </span>
         <span className="min-w-0 flex-1" />
-        <IconBtn label="Placar e histórico" onClick={props.onScore}>
-          <TrophyArt size={24} />
-        </IconBtn>
-        <IconBtn label="Estilo do jogo" onClick={props.onThemes}>
-          <Icon name="layers" />
-        </IconBtn>
-        <IconBtn label={props.soundOn ? "Desligar sons" : "Ligar sons"} onClick={props.onToggleSound}>
-          <Icon name={props.soundOn ? "volume" : "volume-x"} />
-        </IconBtn>
-        <IconBtn label="Como jogar" onClick={props.onRules}>
-          <Icon name="help" />
-        </IconBtn>
-        <IconBtn label="Sair da partida" onClick={props.onLeave}>
-          <Icon name="x" />
+        {/* tudo de configuração reunido na engrenagem: placar, estilo,
+            som, fonte, contraste, modo noturno, ajuda, compartilhar e sair */}
+        <IconBtn label="Configurações" onClick={props.onSettings}>
+          <Icon name="gear" size={22} />
         </IconBtn>
       </header>
 
       {/* jogadores: fileira no celular; em volta da mesa no PC/TV */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-center gap-1 px-1 pb-1 pt-5 lg:pointer-events-none lg:absolute lg:inset-0 lg:z-30 lg:block lg:p-0">
+      <div className="flex flex-wrap items-center justify-center gap-1 px-1 pb-1 pt-2 lg:pointer-events-none lg:absolute lg:inset-0 lg:z-30 lg:block lg:p-0">
         {opponents.map((p, i) => (
           <div key={p.id} className={`shrink-0 lg:absolute ${seatPos[i] ?? ""}`}>
             <SeatChip
@@ -2513,7 +2582,7 @@ function Table(props: {
           transition: "box-shadow 0.15s ease",
         }}
       >
-        {/* coroa viva: a mesa ganha um tom sutil da cor de quem lidera */}
+        {/* moeda viva: a mesa ganha um tom sutil da cor de quem lidera */}
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0"
@@ -2568,6 +2637,22 @@ function Table(props: {
             }}
           >
             Última vaza · {zeroedPlayer.id === room.you.playerId ? "você" : zeroedPlayer.name} zerou a mão!
+          </span>
+        )}
+        {room.status === "playing" && pendingCollector && !finalTrick && !bigPot && !dragState.active && (
+          <span
+            role="status"
+            aria-label={`${pendingCollector.id === room.you.playerId ? "Você passou" : `${pendingCollector.name} passou`} sem o naipe e o baralho acabou. A vaza continua: se ninguém mais tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, ${pendingCollector.id === room.you.playerId ? "você recolhe" : `${pendingCollector.name} recolhe`} as cartas.`}
+            className="font-display absolute left-1/2 top-2.5 z-20 max-w-[92%] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] uppercase tracking-wide sm:text-sm"
+            style={{
+              background: "#ffffff",
+              color: "#141414",
+              border: "2.5px solid var(--ink-line)",
+              boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
+              transform: "translateX(-50%)",
+            }}
+          >
+            Sem o naipe: {pendingCollector.id === room.you.playerId ? "você" : pendingCollector.name} recolhe se ninguém tiver {room.ledSuit ? SUIT_GLYPH[room.ledSuit] : ""}
           </span>
         )}
         {/* baralho de compra */}
@@ -2643,7 +2728,7 @@ function Table(props: {
         <div className="absolute inset-0 z-[5] flex items-center justify-center px-12 pb-4 pt-4 min-[420px]:px-14">
           {room.trick.length === 0 ? (
             <div className="flex flex-col items-center text-center">
-              <CrownMark size={52} />
+              <CoinMark size={56} />
               <span className="comic-chip font-display mt-2 rounded-full px-3 py-1 text-sm">
                 {room.status === "finished"
                   ? "Fim da partida"
@@ -2751,7 +2836,7 @@ function Table(props: {
             {scoreRanked.map((p) => (
               <li key={p.id} className="flex items-center gap-1 text-[11px] font-bold leading-[1.35]">
                 <span className="flex w-3.5 shrink-0 justify-center">
-                  {isLeaderPlayer(p) && <CrownMark size={11} />}
+                  {isLeaderPlayer(p) && <CoinMark size={13} />}
                 </span>
                 <span className="min-w-0 flex-1 truncate" title={p.name}>
                   {p.id === room.you.playerId ? "Você" : p.name}
@@ -2783,7 +2868,7 @@ function Table(props: {
             className="absolute bottom-2 right-2 z-10 inline-flex max-w-[62%] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-bold leading-tight"
             style={{ background: "rgba(255,255,255,0.92)", color: "#141414", border: "2px solid var(--ink-line)" }}
           >
-            <CrownMark size={12} />
+            <CoinMark size={14} />
             <span className="truncate">
               {room.lastTrick.tied
                 ? `Última vaza: empate — pote de ${room.lastTrick.potCards} cartas`
@@ -2794,21 +2879,14 @@ function Table(props: {
       </div>
       </div>
 
-      {/* pontos + ações da vez, numa linha só (sem texto de instrução) */}
+      {/* ações da vez numa linha só; os pontos ficam no placar da mesa,
+          sem repetir o mesmo número em outro lugar */}
       <div className="flex flex-wrap items-center justify-center gap-2 px-1 pt-2 text-center">
-        <span className="comic-chip inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
-          <strong>
-            {me?.pile ?? 0} pontos
-            {room.mode === "duplas" && myTeamTotal !== null && ` · dupla ${myTeamTotal}`}
-            {room.mode === "campeonato" && me && ` · campeonato ${me.champPoints + (room.status === "finished" ? 0 : me.pile)}`}
-            {room.mode === "sobrevivencia" && me && (me.eliminated ? " · você saiu" : ` · mão ${me.handCount}`)}
-          </strong>
-          {me && isLeaderPlayer(me) && (
-            <span role="img" aria-label="Você lidera" className="anim-crown-live">
-              <CrownMark size={16} />
-            </span>
-          )}
-        </span>
+        {room.mode === "duplas" && myTeamTotal !== null && (
+          <span className="comic-chip inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
+            <strong>Dupla {me && me.team === 0 ? "A" : "B"} · {myTeamTotal} pontos</strong>
+          </span>
+        )}
         {room.status === "playing" && potCount > 0 && (
           <span
             role="status"
@@ -2836,12 +2914,22 @@ function Table(props: {
             type="button"
             data-sfx="none"
             onClick={props.onCollect}
-            aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`}
+            aria-label={
+              owingAfterMe > 0
+                ? `Passar a vez sem o naipe: a vaza continua até todos jogarem. Se alguém depois tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, a maior carta fica com a vaza; se ninguém mais tiver, você recolhe as cartas${potCount > 0 ? " e o pote acumulado" : ""}.`
+                : `Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`
+            }
             className="comic-btn font-display min-h-[54px] min-w-[170px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide min-[420px]:text-lg"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
-            Recolher vaza · +
-            {room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pts
+            {owingAfterMe > 0 ? (
+              <>Sem o naipe · passar a vez</>
+            ) : (
+              <>
+                Recolher vaza · +
+                {room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pts
+              </>
+            )}
           </button>
         )}
         {myTurn && playableJoker && (
@@ -3183,7 +3271,7 @@ function Hand(props: {
       <div
         ref={wrapRef}
         role="group"
-        aria-label="Sua mão. Passe o dedo de lado para ver cada carta; arraste uma carta jogável até a mesa ou toque nela para jogar."
+        aria-label="Sua mão. Arraste uma carta jogável até a mesa ou toque nela para jogar."
         className="relative flex items-end justify-center px-1 pb-1"
         style={{
           minHeight: n === 0 ? 72 : w * 1.4 + 44,
@@ -3429,6 +3517,27 @@ function Hand(props: {
                     <CardFace card={card} />
                   </SizedCard>
                 )}
+                {isFocus && !isDragged && (
+                  <span
+                    aria-hidden
+                    className="anim-pop-in font-display pointer-events-none absolute left-1/2 z-[70] flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-1 leading-none"
+                    style={{
+                      bottom: "calc(100% + 10px)",
+                      fontSize: card.suit === null ? 22 : 36,
+                      background: card.suit === null ? "var(--accent2)" : "#ffffff",
+                      color:
+                        card.suit === null
+                          ? "#ffffff"
+                          : card.suit === "hearts" || card.suit === "diamonds"
+                            ? "var(--deck-red)"
+                            : "#141414",
+                      border: "3px solid var(--ink-line)",
+                      boxShadow: "3px 3px 0 rgba(10,10,10,0.85)",
+                    }}
+                  >
+                    {card.suit === null ? "★ CORINGA" : `${rankLabel(card.rank)}${SUIT_GLYPH[card.suit]}`}
+                  </span>
+                )}
                 {forced && (
                   <span
                     className="absolute inset-x-1 bottom-1 rounded-full px-1 py-0.5 text-center text-[9px] font-black uppercase tracking-wide"
@@ -3455,10 +3564,6 @@ function Hand(props: {
           <span className="comic-chip whitespace-nowrap rounded-full px-3 py-0.5 text-xs font-black">
             {cardName(focusedCard)}
             {focusedPlayable ? " · toque ou arraste pra mesa" : props.myTurn ? " · não jogável agora" : ""}
-          </span>
-        ) : n > 7 ? (
-          <span className="text-[11px] font-bold" style={{ color: "var(--page-dim)" }}>
-            Passe o dedo de lado para ver melhor
           </span>
         ) : null}
       </div>
@@ -3509,6 +3614,27 @@ function Hand(props: {
           <SizedCard width={drag.w}>
             <CardFace card={drag.card} />
           </SizedCard>
+          {drag.phase === "drag" && (
+            <span
+              aria-hidden
+              className="font-display pointer-events-none absolute left-1/2 z-[71] flex -translate-x-1/2 items-center whitespace-nowrap rounded-full px-3.5 py-1 leading-none"
+              style={{
+                bottom: "calc(100% + 10px)",
+                fontSize: drag.card.suit === null ? 22 : 36,
+                background: drag.card.suit === null ? "var(--accent2)" : "#ffffff",
+                color:
+                  drag.card.suit === null
+                    ? "#ffffff"
+                    : drag.card.suit === "hearts" || drag.card.suit === "diamonds"
+                      ? "var(--deck-red)"
+                      : "#141414",
+                border: "3px solid var(--ink-line)",
+                boxShadow: "3px 3px 0 rgba(10,10,10,0.85)",
+              }}
+            >
+              {drag.card.suit === null ? "★ CORINGA" : `${rankLabel(drag.card.rank)}${SUIT_GLYPH[drag.card.suit]}`}
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -3563,47 +3689,69 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
   const suit = SUIT_NAME[room.ledSuit];
   if (room.you.mustDraw) return `Você não tem ${suit}! Compre até achar uma.`;
   if (room.you.canDraw) return `Sem ${suit} na mão: compre até achar — ou gaste o coringa.`;
-  if (room.you.canCollect)
+  if (room.you.canCollect) {
+    const owing = room.players.filter(
+      (x) =>
+        !x.spectating &&
+        x.id !== room.you.playerId &&
+        x.handCount > 0 &&
+        !room.trick.some((t) => t.playerId === x.id) &&
+        !room.passedIds.includes(x.id),
+    ).length;
+    if (owing > 0)
+      return `${finalTrick ? "Última vaza: " : ""}baralho acabou e você não tem ${suit}: passe a vez — a vaza continua até todos jogarem. Se ninguém mais tiver ${suit}, as cartas são suas${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
     return finalTrick
       ? `Última vaza: baralho acabou e você não tem ${suit}: recolha a vaza e some os pontos pra encerrar a partida${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`
       : `Baralho acabou e você não tem ${suit}: recolha a vaza, some os pontos e abra outra com outro naipe${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
+  }
   return `${finalTrick ? "Última vaza — jogue" : "Jogue"} ${suit} ${SUIT_GLYPH[room.ledSuit]} — ou um coringa, se quiser.`;
 }
 
-/** Círculo do relógio: tempo em destaque, anel esvaziando, sobre o jogador da vez. */
-function TurnCircle({ remainingS, timePct, urgent, mine }: { remainingS: number | null; timePct: number; urgent: boolean; mine: boolean }) {
-  const r = 19;
-  const circ = 2 * Math.PI * r;
+/**
+ * Barrinha do tempo em volta da box do nome de quem está jogando: o
+ * contorno da pílula vai encolhendo conforme o tempo passa (suave, com
+ * transição entre os ticks) e fica vermelho no fim — menos de 5s, ou
+ * menos de 3s no Relâmpago (limite calculado em `urgent`). Sem bolinha
+ * e sem número: o tempo se lê no contorno.
+ */
+function TurnBar({ timePct, urgent, w, h }: { timePct: number; urgent: boolean; w: number; h: number }) {
+  if (w <= 0 || h <= 0) return null;
+  const pad = 4;
+  const bw = w + pad * 2 - 4;
+  const bh = h + pad * 2 - 4;
+  const pct = Math.max(0, Math.min(100, timePct));
   return (
-    <span
+    <svg
       aria-hidden
-      className="absolute -top-6 right-0 z-20 flex translate-x-1/3 items-center justify-center rounded-full"
-      style={{
-        width: 46,
-        height: 46,
-        background: urgent ? "var(--danger)" : mine ? "var(--accent)" : "#ffffff",
-        color: urgent ? "#ffffff" : mine ? "var(--accent-ink)" : "#141414",
-        border: "3px solid var(--ink-line)",
-        boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
-      }}
+      className="pointer-events-none absolute z-20"
+      style={{ left: -pad, top: -pad, width: w + pad * 2, height: h + pad * 2, overflow: "visible" }}
     >
-      <svg viewBox="0 0 46 46" className="absolute inset-0 -rotate-90" aria-hidden>
-        <circle cx="23" cy="23" r={r} fill="none" stroke="rgba(20,20,20,0.18)" strokeWidth="4" />
-        <circle
-          cx="23"
-          cy="23"
-          r={r}
-          fill="none"
-          stroke={urgent ? "#ffffff" : "var(--ink-line)"}
-          strokeWidth="4"
-          strokeLinecap="round"
-          strokeDasharray={circ}
-          strokeDashoffset={circ * (1 - Math.max(0, Math.min(100, timePct)) / 100)}
-          style={{ transition: "stroke-dashoffset 0.25s linear" }}
-        />
-      </svg>
-      <span className="font-display relative text-lg leading-none">{remainingS ?? "–"}</span>
-    </span>
+      <rect
+        x={2}
+        y={2}
+        width={bw}
+        height={bh}
+        rx={bh / 2}
+        fill="none"
+        stroke="rgba(255,255,255,0.7)"
+        strokeWidth={4}
+      />
+      <rect
+        x={2}
+        y={2}
+        width={bw}
+        height={bh}
+        rx={bh / 2}
+        fill="none"
+        stroke={urgent ? "var(--danger)" : "var(--accent2)"}
+        strokeWidth={4}
+        strokeLinecap="round"
+        pathLength={100}
+        strokeDasharray={100}
+        strokeDashoffset={100 - pct}
+        style={{ transition: "stroke-dashoffset 0.25s linear, stroke 0.3s ease" }}
+      />
+    </svg>
   );
 }
 
@@ -3626,38 +3774,60 @@ function SeatChip({
 }) {
   const isTurn = room.turnId === player.id && room.status === "playing";
   const isMe = player.id === room.you.playerId;
+  const passed = room.passedIds.includes(player.id);
+  // Medida da box pra barrinha acompanhar o contorno em qualquer nome/fonte.
+  const chipRef = useRef<HTMLDivElement>(null);
+  const [chipSize, setChipSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = chipRef.current;
+    if (!el) return;
+    const measure = () =>
+      setChipSize((prev) =>
+        prev.w === el.offsetWidth && prev.h === el.offsetHeight
+          ? prev
+          : { w: el.offsetWidth, h: el.offsetHeight },
+      );
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   return (
     <div
+      ref={chipRef}
       data-seat={player.id}
       className={`relative flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-0.5 pr-2${receiving ? " anim-seat-pop" : ""}`}
       style={{
         background: isTurn ? "var(--accent)" : "#ffffff",
         color: isTurn ? "var(--accent-ink)" : "#141414",
         border: "2.5px solid var(--ink-line)",
-        boxShadow: isTurn ? "0 0 0 2px var(--ink-line), 2px 2px 0 rgba(10,10,10,0.8)" : "2px 2px 0 rgba(10,10,10,0.8)",
+        boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
       }}
       role={isTurn ? "status" : undefined}
-      aria-label={`${isMe ? "Você" : player.name}${player.isBot ? ", robô" : ""}${room.mode === "duplas" && player.team !== null ? `, dupla ${player.team === 0 ? "A" : "B"}` : ""}${player.eliminated ? ", fora da sobrevivência" : ""}: ${player.handCount} cartas na mão, ${player.pile} pontos${isTurn ? `, jogando agora${remainingS !== null ? `, ${remainingS} segundos restantes` : ""}` : ""}`}
+      aria-label={`${isMe ? "Você" : player.name}${player.isBot ? ", robô" : ""}${room.mode === "duplas" && player.team !== null ? `, dupla ${player.team === 0 ? "A" : "B"}` : ""}${player.eliminated ? ", fora da sobrevivência" : ""}${passed ? ", passou esta vaza sem o naipe" : ""}: ${player.handCount} cartas na mão${isTurn ? `, jogando agora${remainingS !== null ? `, ${remainingS} segundos restantes` : ""}` : ""}`}
     >
-      {isTurn && <TurnCircle remainingS={remainingS} timePct={timePct} urgent={urgent} mine={isMe} />}
+      {isTurn && <TurnBar timePct={timePct} urgent={urgent} w={chipSize.w} h={chipSize.h} />}
       <Avatar player={player} size={24} />
       <span className="min-w-0 leading-none">
         <span className="flex items-center gap-1">
-          <span className="max-w-[56px] truncate text-xs font-black min-[420px]:max-w-[72px]">{isMe ? "Você" : player.name}</span>
+          <span className="seat-name max-w-[56px] truncate text-xs font-black min-[420px]:max-w-[72px]">{isMe ? "Você" : player.name}</span>
           {isLeader && (
-            <span role="img" aria-label="Líder nos pontos" className="anim-crown-live shrink-0">
-              <CrownMark size={15} />
+            <span role="img" aria-label="Líder nos pontos" className="inline-flex shrink-0">
+              <CoinMark size={17} />
             </span>
           )}
         </span>
-        <span className="mt-0.5 block whitespace-nowrap text-[9px] font-bold" style={{ color: "rgba(20,20,20,0.62)" }}>
+        {/* nome + cartas na mão; pontos só no placar da mesa */}
+        <span className="mt-0.5 block whitespace-nowrap text-[9px] font-bold" style={{ color: "var(--muted)" }}>
           {player.spectating
             ? "assistindo"
             : player.eliminated
-              ? `fora · ${player.pile} pts`
-              : room.mode === "duplas" && player.team !== null
-                ? `dupla ${player.team === 0 ? "A" : "B"} · mão ${player.handCount} · ${player.pile} pts`
-                : `mão ${player.handCount} · ${player.pile} pts`}
+              ? "fora"
+              : passed
+                ? `mão ${player.handCount} · passou`
+                : room.mode === "duplas" && player.team !== null
+                  ? `dupla ${player.team === 0 ? "A" : "B"} · mão ${player.handCount}`
+                  : `mão ${player.handCount}`}
         </span>
       </span>
     </div>
@@ -3758,7 +3928,7 @@ function FinishedPanel(props: {
             <div aria-hidden className="absolute -right-8 top-1">
               <Lightning size={20} />
             </div>
-            <CrownMark size={54} />
+            <CoinMark size={68} />
           </div>
           <h2 className="font-display title-pop mt-1.5 break-words text-center text-[clamp(26px,5.2vw,42px)] uppercase leading-[1.05]">
             {title}
@@ -3789,7 +3959,7 @@ function FinishedPanel(props: {
                     {p.id === room.you.playerId ? " (você)" : ""}
                     {highlighted && (
                       <span role="img" aria-label="Vencedor" className="ml-1.5 inline-flex align-middle">
-                        <CrownMark size={17} />
+                        <CoinMark size={19} />
                       </span>
                     )}
                     {room.mode === "duplas" && p.team !== null && (
@@ -3924,6 +4094,7 @@ function Modal(props: { title: string; onClose: () => void; centered?: boolean; 
             ? "comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-md overflow-y-auto p-4 min-[420px]:p-5"
             : "comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-y-auto rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]"
         }
+        style={{ maxWidth: props.centered ? 448 : 672 }}
       >
         <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
           <h2 className="font-display min-w-0 break-words text-xl uppercase leading-tight min-[420px]:text-2xl">{props.title}</h2>
@@ -3954,13 +4125,18 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
   if (room.status === "finished") {
     options.push("A partida acabou: quem criou a sala pode pedir a revanche (escolhendo o modo) — ou você pode encerrar e voltar ao início.");
   } else if (room.you.spectating) {
-    options.push("Você está assistindo esta partida e entra jogando na próxima ou na revanche. Dá pra acompanhar o placar no troféu, no topo da mesa.");
+    options.push("Você está assistindo esta partida e entra jogando na próxima ou na revanche. Dá pra acompanhar o placar no cantinho da mesa ou na engrenagem de configurações.");
   } else if (!myTurn) {
     options.push(
       turnPlayer
         ? `Agora é a vez de ${turnPlayer.name}${turnPlayer.isBot ? " (robô)" : ""}. Você joga quando o relógio circular aparecer sobre o seu nome.`
         : "Aguardando a próxima jogada.",
     );
+    if (room.pendingCollectorId) {
+      const passer = room.players.find((x) => x.id === room.pendingCollectorId);
+      if (passer)
+        options.push(`${passer.id === room.you.playerId ? "Você passou" : `${passer.name} passou`} sem o naipe: se ninguém mais tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, ${passer.id === room.you.playerId ? "você recolhe" : `${passer.name} recolhe`} a vaza no fim; se alguém tiver, a maior carta leva.`);
+    }
     if (room.ledSuit) options.push(`O naipe da vaza é ${SUIT_NAME[room.ledSuit]} ${SUIT_GLYPH[room.ledSuit]} — já vá separando uma carta desse naipe (ou um coringa).`);
     if (room.potCount > 0) options.push(`Tem pote acumulado de ${room.potCount} cartas: quem levar a vaza fica com tudo.`);
   } else {
@@ -3980,7 +4156,19 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
     } else {
       const suit = SUIT_NAME[room.ledSuit];
       if (room.you.canCollect) {
-        options.push(`O baralho acabou e você não tem ${suit}: toque em Recolher vaza para somar as cartas da mesa${room.potCount > 0 ? " e do pote" : ""} e abrir outra vaza com outro naipe.`);
+        const owing = room.players.filter(
+          (x) =>
+            !x.spectating &&
+            x.id !== room.you.playerId &&
+            x.handCount > 0 &&
+            !room.trick.some((t) => t.playerId === x.id) &&
+            !room.passedIds.includes(x.id),
+        ).length;
+        options.push(
+          owing > 0
+            ? `O baralho acabou e você não tem ${suit}: toque em Sem o naipe · passar a vez. A vaza continua até todos jogarem — se alguém depois tiver ${suit}, a maior carta fica com a vaza; se ninguém mais tiver, as cartas da mesa${room.potCount > 0 ? " e do pote" : ""} vão pros seus pontos e você abre outra.`
+            : `O baralho acabou e você não tem ${suit} e é o último a jogar: toque em Recolher vaza para somar as cartas da mesa${room.potCount > 0 ? " e do pote" : ""} e abrir outra vaza com outro naipe.`,
+        );
       }
       if (room.you.canDraw) {
         options.push(`Você não tem ${suit} na mão: toque em Comprar até achar (ou no baralho) — você compra até vir ${suit} e é obrigado a jogar essa carta. As outras compradas ficam na sua mão.`);
@@ -4019,7 +4207,7 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
       </p>
       <ul className="mt-3 space-y-2">
         {options.map((text, i) => (
-          <li key={i} className="rounded-2xl p-3.5 text-sm font-medium leading-relaxed" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff", color: "#3d372c" }}>
+          <li key={i} className="rounded-2xl p-3.5 text-sm font-medium leading-relaxed" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff", color: "var(--ink-soft)" }}>
             {text}
           </li>
         ))}
@@ -4046,43 +4234,40 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
   );
 }
 
-/* ---------------- Acessibilidade ---------------- */
+/* ---------------- Acessibilidade e configurações ----------------
+   Fonte em três tamanhos e contraste reforçado (texto em negrito, bem
+   mais visível) valem no jogo todo e ficam guardados no aparelho. Na
+   partida, tudo se reúne no menu da engrenagem. */
 
-function A11yModal(props: {
-  contrastHigh: boolean;
-  largeFont: boolean;
-  onContrast: (v: boolean) => void;
-  onLargeFont: (v: boolean) => void;
-  onClose: () => void;
+function ToggleRow(props: {
+  label: string;
+  desc: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
 }) {
-  const toggle = (
-    label: string,
-    desc: string,
-    value: boolean,
-    onChange: (v: boolean) => void,
-  ) => (
+  return (
     <button
       type="button"
-      aria-pressed={value}
-      aria-label={`${label}: ${value ? "ligado" : "desligado"}`}
-      onClick={() => onChange(!value)}
+      aria-pressed={props.value}
+      aria-label={`${props.label}: ${props.value ? "ligado" : "desligado"}`}
+      onClick={() => props.onChange(!props.value)}
       className="flex w-full items-center gap-3 rounded-2xl p-4 text-left"
       style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
     >
       <span className="min-w-0 flex-1">
-        <span className="font-display block text-base">{label}</span>
-        <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>{desc}</span>
+        <span className="font-display block text-base">{props.label}</span>
+        <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>{props.desc}</span>
       </span>
       <span
         aria-hidden
         className="relative h-8 w-14 shrink-0 rounded-full"
-        style={{ background: value ? "var(--accent)" : "#e7e0cf", border: "2.5px solid var(--ink-line)" }}
+        style={{ background: props.value ? "var(--accent)" : "#e7e0cf", border: "2.5px solid var(--ink-line)" }}
       >
         <span
           className="absolute top-1/2 h-5 w-5 -translate-y-1/2 rounded-full"
           style={{
-            left: value ? 28 : 4,
-            background: value ? "var(--accent-ink)" : "#ffffff",
+            left: props.value ? 28 : 4,
+            background: props.value ? "var(--accent-ink)" : "#ffffff",
             border: "2.5px solid var(--ink-line)",
             transition: "left 0.15s ease",
           }}
@@ -4090,14 +4275,251 @@ function A11yModal(props: {
       </span>
     </button>
   );
+}
+
+function FontScalePicker(props: { value: FontScale; onChange: (v: FontScale) => void }) {
+  const options: { id: FontScale; label: string }[] = [
+    { id: "normal", label: "Normal" },
+    { id: "grande", label: "Grande" },
+    { id: "muito-grande", label: "Muito grande" },
+  ];
+  return (
+    <div
+      className="rounded-2xl p-4"
+      style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
+      role="group"
+      aria-label="Tamanho da fonte do jogo"
+    >
+      <span className="font-display block text-base">Tamanho da fonte</span>
+      <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>
+        Só as letras aumentam — as cartas e a mesa ficam do mesmo tamanho.
+      </span>
+      <div className="mt-3 grid grid-cols-[repeat(3,minmax(0,1fr))] gap-2">
+        {options.map((opt, i) => {
+          const selected = props.value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={selected}
+              aria-label={`Fonte ${opt.label.toLowerCase()}${selected ? " (atual)" : ""}`}
+              onClick={() => props.onChange(opt.id)}
+              className="comic-btn flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-2.5"
+              style={{
+                background: selected ? "var(--accent)" : "#ffffff",
+                color: selected ? "var(--accent-ink)" : "#141414",
+              }}
+            >
+              <span aria-hidden className="font-display leading-none" style={{ fontSize: 17 + i * 6 }}>
+                Aa
+              </span>
+              <span className="text-center text-xs font-black leading-tight">{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Menu de volumes: botões, interface e efeitos do jogo, cada um com
+ *  seu slider. Aplica na hora (com amostra ao arrastar) e fica salvo
+ *  neste aparelho. */
+function VolumeSliders({ soundOn }: { soundOn: boolean }) {
+  const [volumes, setVolumes] = useState(getVolumes);
+  const lastPreview = useRef(0);
+  const rows: { id: VolumeCategory; label: string; desc: string }[] = [
+    { id: "botoes", label: "Botões", desc: "Cliques dos menus e voltar." },
+    { id: "interface", label: "Interface", desc: "Avisos de vez, entrar e sair da sala, selecionar carta." },
+    { id: "efeitos", label: "Efeitos do jogo", desc: "Cartas, compras, vazas, pote e vitória." },
+  ];
+  const change = (cat: VolumeCategory, pct: number) => {
+    const v = pct / 100;
+    setVolume(cat, v);
+    setVolumes((prev) => ({ ...prev, [cat]: v }));
+    const now = performance.now();
+    if (soundOn && now - lastPreview.current > 220) {
+      lastPreview.current = now;
+      previewVolume(cat);
+    }
+  };
+  return (
+    <div
+      className="rounded-2xl p-4"
+      style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
+      role="group"
+      aria-label="Volumes do jogo"
+    >
+      <span className="font-display block text-base">Volumes</span>
+      <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>
+        {soundOn
+          ? "Arraste pra ajustar — vale na hora e fica salvo neste aparelho."
+          : "Os sons estão desligados; os volumes ficam salvos pra quando ligar."}
+      </span>
+      <div className="mt-2 space-y-3">
+        {rows.map((r) => {
+          const pct = Math.round(volumes[r.id] * 100);
+          return (
+            <div key={r.id}>
+              <div className="flex items-baseline justify-between gap-2">
+                <label htmlFor={`vol-${r.id}`} className="text-sm font-black">
+                  {r.label}
+                </label>
+                <span className="text-sm font-black tabular-nums" aria-hidden>
+                  {pct}%
+                </span>
+              </div>
+              <span className="block text-xs font-medium" style={{ color: "var(--muted)" }}>
+                {r.desc}
+              </span>
+              <input
+                id={`vol-${r.id}`}
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={pct}
+                aria-label={`Volume: ${r.label.toLowerCase()}`}
+                onChange={(e) => change(r.id, Number(e.target.value))}
+                className="vol-slider mt-1 w-full"
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function A11yModal(props: {
+  soundOn: boolean;
+  contrastHigh: boolean;
+  fontScale: FontScale;
+  nightMode: boolean;
+  onContrast: (v: boolean) => void;
+  onFontScale: (v: FontScale) => void;
+  onNightMode: (v: boolean) => void;
+  onClose: () => void;
+}) {
   return (
     <Modal title="Acessibilidade" onClose={props.onClose}>
       <p className="mb-3 text-sm font-medium" style={{ color: "var(--muted)" }}>
         Ajustes guardados neste aparelho, valem em todos os estilos — inclusive no Nanquim.
       </p>
       <div className="space-y-2.5">
-        {toggle("Contraste reforçado", "Textos mais escuros, molduras e foco mais grossos, sem fundo decorativo atrás do texto.", props.contrastHigh, props.onContrast)}
-        {toggle("Fonte maior", "Aumenta as letras da interface inteira para ler sem esforço.", props.largeFont, props.onLargeFont)}
+        <VolumeSliders soundOn={props.soundOn} />
+        <FontScalePicker value={props.fontScale} onChange={props.onFontScale} />
+        <ToggleRow
+          label="Contraste reforçado"
+          desc="Todas as letras em negrito máximo com contorno, preto ou branco puro, sem texto apagado."
+          value={props.contrastHigh}
+          onChange={props.onContrast}
+        />
+        <ToggleRow
+          label="Modo noturno (leitura)"
+          desc="A interface perde um pouco da cor e fica meio amarelada, com brilho suave — como o modo leitura do celular. As cartas continuam com a cor normal."
+          value={props.nightMode}
+          onChange={props.onNightMode}
+        />
+      </div>
+    </Modal>
+  );
+}
+
+/* Menu da engrenagem na partida: placar, estilo, som, fonte, contraste, modo noturno,
+   ajuda, compartilhar e sair — tudo num lugar só, topo da mesa limpo. */
+function SettingsModal(props: {
+  room: Room;
+  soundOn: boolean;
+  onToggleSound: () => void;
+  contrastHigh: boolean;
+  onContrast: (v: boolean) => void;
+  fontScale: FontScale;
+  onFontScale: (v: FontScale) => void;
+  nightMode: boolean;
+  onNightMode: (v: boolean) => void;
+  onScore: () => void;
+  onThemes: () => void;
+  onHelp: () => void;
+  onShare: () => void;
+  onLeave: () => void;
+  onClose: () => void;
+}) {
+  const row = (
+    label: string,
+    desc: string,
+    icon: React.ReactNode,
+    onClick: () => void,
+    danger = false,
+  ) => (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="flex w-full items-center gap-3 rounded-2xl p-3.5 text-left"
+      style={{
+        border: "2.5px solid var(--ink-line)",
+        background: danger ? "#d92b3a" : "#ffffff",
+        color: danger ? "#ffffff" : "#141414",
+      }}
+    >
+      <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="font-display block text-base leading-tight">{label}</span>
+        <span
+          className="mt-0.5 block text-sm font-medium leading-snug"
+          style={{ color: danger ? "rgba(255,255,255,0.9)" : "var(--muted)" }}
+        >
+          {desc}
+        </span>
+      </span>
+    </button>
+  );
+  return (
+    <Modal title="Configurações" onClose={props.onClose}>
+      <div className="space-y-2.5">
+        {row("Placar e histórico", "Pontos de todo mundo e o que já aconteceu na mesa.", <TrophyArt size={34} />, props.onScore)}
+        {row("Estilo do jogo", "Pop ou Nanquim — cartas, logo e mesa trocam junto.", <Icon name="layers" size={24} />, props.onThemes)}
+        <ToggleRow
+          label="Sons do jogo"
+          desc="Cartas, vazas, moeda e cliques dos menus."
+          value={props.soundOn}
+          onChange={() => props.onToggleSound()}
+        />
+        <VolumeSliders soundOn={props.soundOn} />
+        <FontScalePicker value={props.fontScale} onChange={props.onFontScale} />
+        <ToggleRow
+          label="Contraste reforçado"
+          desc="Todas as letras em negrito máximo com contorno, preto ou branco puro, sem texto apagado."
+          value={props.contrastHigh}
+          onChange={props.onContrast}
+        />
+        <ToggleRow
+          label="Modo noturno (leitura)"
+          desc="A interface perde um pouco da cor e fica meio amarelada, com brilho suave — como o modo leitura do celular. As cartas continuam com a cor normal."
+          value={props.nightMode}
+          onChange={props.onNightMode}
+        />
+        {row("Ajuda e regras", "O que dá pra fazer agora, com a sua mão e a vaza atual.", <Icon name="help" size={24} />, props.onHelp)}
+        {row(
+          "Compartilhar sala",
+          `Manda o link + código ${props.room.code} pros amigos entrarem.`,
+          <Icon name="share" size={24} />,
+          props.onShare,
+        )}
+        {row(
+          props.room.status === "playing" ? "Sair da partida" : "Encerrar e sair",
+          props.room.you.spectating
+            ? "Para de assistir e volta pra tela inicial."
+            : props.room.status === "playing"
+              ? "Um robô assume o seu lugar e a partida continua."
+              : "Fecha a sala pra você e volta pra tela inicial.",
+          <Icon name="x" size={24} />,
+          props.onLeave,
+          true,
+        )}
       </div>
     </Modal>
   );
@@ -4137,7 +4559,7 @@ function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel
 
 function RulesModal({ onClose }: { onClose: () => void }) {
   const rules: [string, string][] = [
-    ["Suas cartas", "Sua mão fica organizada sozinha, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. Passe o dedo de lado sobre a mão para ver cada carta melhor; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a coroa animada no nome e tinge a mesa com a cor dele."],
+    ["Suas cartas", "Sua mão fica organizada sozinha, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. O valor da carta em foco aparece bem grande em cima dela; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a moeda dourada com contorno preto no nome e tinge a mesa com a cor dele."],
     ["A mesa", "De 2 a 6 jogadores, com 2, 3 ou 4 baralhos completos misturados (cada baralho tem 52 cartas + 2 coringas). Todo mundo começa com 3 cartas."],
     ["A vaza", "Quem abre a rodada joga qualquer carta e define o naipe. Os outros são obrigados a jogar carta do mesmo naipe. A maior carta do naipe vence a vaza e leva todas as cartas jogadas. Quem venceu abre a próxima rodada."],
     ["Pontuação", "Não conta o número de vazas vencidas, e sim os pontos: cada carta vale 1 ponto. Ganhou uma vaza de 4 cartas? Soma 4 pontos. Levar o pote acumulado de um empate soma todas as cartas dele também. Recolher a vaza vale 1 ponto por carta, e as cartas que sobrarem nas mãos no fim também viram 1 ponto cada pro dono. Vence quem somar mais pontos."],
@@ -4145,19 +4567,19 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Sem o naipe?", "Toque em Comprar até achar: você compra de uma vez até vir uma carta do naipe — e ao achá-la, é obrigado a jogá-la. As outras cartas compradas ficam na sua mão."],
     ["O coringa", "É a carta mais forte da vaza e a única opcional: pode ser jogado em qualquer naipe. Tem o naipe na mão? Pode jogar o coringa no lugar. Não tem? Pode gastar o coringa em vez de comprar. Se quem abre jogar um coringa, a próxima carta com naipe define o naipe da vaza."],
     ["Empate na maior carta", "Com vários baralhos, a maior carta da vaza pode ser jogada duas ou mais vezes (inclusive dois coringas). Nesse caso ninguém leva a vaza: as cartas ficam acumuladas no pote da mesa e o jogo continua. Quem jogou a maior carta primeiro abre a rodada seguinte, podendo jogar carta de outro naipe. Quem vencer essa rodada fica com todas as cartas — as da vaza empatada que acumulou e as da nova rodada. Se empatar de novo, acumula outra vez, sem limite, até alguém fazer. O pote aparece na mesa com a quantidade de cartas em jogo. Se o empate acontecer justamente na última vaza, não há rodada seguinte: a vaza e o pote ficam com quem jogou a maior carta primeiro."],
-    ["Fim do baralho", "Se todas as cartas do baralho forem compradas e, na sua vez, você não tiver o naipe da vaza, você recolhe as cartas da vaza — e o pote acumulado de empates, se houver — somando 1 ponto por carta, e abre outra vaza com uma carta de outro naipe. Vale também quando o baralho acaba no meio da sua compra sem vir o naipe. Se tiver coringa, pode gastar o coringa em vez de recolher. Se alguém já zerou a mão nesta vaza, recolher resolve a última vaza e encerra a partida, sem abrir outra."],
+    ["Fim do baralho", "Se todas as cartas do baralho forem compradas e, na sua vez, você não tiver o naipe da vaza, você passa a vez — a rodada continua até todos jogarem. Se outro jogador tiver o naipe, a maior carta jogada fica com a vaza, como sempre. Só se ninguém mais na mesa tiver o naipe é que as cartas da vaza — e o pote acumulado de empates, se houver — vão pros pontos de quem passou primeiro, que abre outra vaza com uma carta de outro naipe. Sendo o último a jogar, você recolhe na hora. Vale também quando o baralho acaba no meio da sua compra sem vir o naipe. Se tiver coringa, pode gastar o coringa em vez de passar. Se alguém já zerou a mão nesta vaza, a recolhida resolve a última vaza e encerra a partida, sem abrir outra."],
     ["Zerou a mão, acabou", "Assim que o primeiro jogador jogar a última carta da mão, aquela vira a última vaza da partida: quem ainda deve carta nela joga normalmente (comprando até o naipe, gastando coringa ou recolhendo, se for o caso), a vaza é resolvida e o pote acumulado vai pra quem vencer essa última vaza. Depois disso a partida encerra na hora — ninguém compra a carta pós-vaza nem abre outra rodada. As cartas que sobrarem nas mãos dos outros viram 1 ponto cada pro dono, e cartas ainda no baralho não valem pontos. A tela final mostra o vencedor e o placar, e pergunta: revanche ou encerrar. Na revanche, quem criou a sala escolhe o modo da próxima partida."],
-    ["Relógio da jogada", "Cada jogada tem no máximo 15 segundos (7 no modo relâmpago, escolhido ao criar a sala). O círculo sobre o jogador da vez mostra o tempo restante. Você pode jogar, comprar ou recolher a qualquer momento da sua vez — o relógio é só o limite. Se o tempo estourar, a jogada é automática: quem tem o naipe joga a maior carta do naipe; quem não tem compra automaticamente até vir o naipe e joga; sem baralho e sem o naipe, recolhe a vaza e abre outra. Na última vaza vale o mesmo: o relógio e os robôs jogam a carta devida e a partida encerra — nada continua depois do fim."],
+    ["Relógio da jogada", "Cada jogada tem no máximo 15 segundos (7 no modo relâmpago, escolhido ao criar a sala). A barrinha em volta do nome de quem está jogando vai diminuindo conforme o tempo passa e fica vermelha quando faltam menos de 5 segundos (menos de 3 no relâmpago). Você pode jogar, comprar ou recolher a qualquer momento da sua vez — o relógio é só o limite. Se o tempo estourar, a jogada é automática: quem tem o naipe joga a maior carta do naipe; quem não tem compra automaticamente até vir o naipe e joga; sem baralho e sem o naipe, passa a vaza — e só recolhe no fim se ninguém depois tiver o naipe. Na última vaza vale o mesmo: o relógio e os robôs jogam a carta devida e a partida encerra — nada continua depois do fim."],
     ["Entrar no meio", "Amigo que entrar com o código durante a partida assiste como espectador e entra jogando na próxima partida ou revanche."],
     ["Vitória", "Zerar a mão encerra a partida, mas não garante a coroa: depois da última vaza resolvida e das mãos restantes contadas, quem tiver mais pontos é o Rei do Monte. Empate nos pontos divide a coroa."],
-    ["Modo Duplas 2×2", "Exatamente 4 jogadores, parceiros frente a frente (lugares 1 e 3 contra 2 e 4, duplas A e B). As regras da vaza são as mesmas, mas a coroa é da dupla com mais pontos somados dos dois parceiros. Vale segurar a carta forte quando seu parceiro já está ganhando a vaza!"],
-    ["Modo Sem coringa", "Os baralhos são montados sem os coringas: não há carta opcional nem fuga — sem o naipe, compra até achar (ou recolhe, se o baralho acabou)."],
+    ["Modo Duplas 2×2", "Exatamente 4 jogadores, parceiros frente a frente (lugares 1 e 3 contra 2 e 4, duplas A e B). As regras da vaza são as mesmas, mas a moeda de líder é da dupla com mais pontos somados dos dois parceiros. Vale segurar a carta forte quando seu parceiro já está ganhando a vaza!"],
+    ["Modo Sem coringa", "Os baralhos são montados sem os coringas: não há carta opcional nem fuga — sem o naipe, compra até achar (ou passa a vaza, se o baralho acabou — recolhendo só se ninguém depois tiver o naipe)."],
     ["Modo Coringa Maluco", "O coringa continua o mais forte e opcional, mas cada coringa levado numa vaza, no pote acumulado ou numa recolhida vale 2 pontos em vez de 1. Coringa que sobrar na mão no fim vale 1 ponto, como qualquer carta restante; no baralho, não vale nada."],
     ["Modo Partida curta", "1 baralho só (52 cartas + 2 coringas) e mão inicial de 5 cartas pra todo mundo. O resto é igual: quem zerar a mão encerra depois da última vaza."],
     ["Modo Sobrevivência", "Aqui zerar a mão NÃO encerra a partida: enquanto houver baralho, a compra pós-vaza refaz sua mão. Quando o baralho acaba e você fica sem cartas, está fora e só assiste. Vence quem ficar por último com cartas na mão — o pote pendente fica com o sobrevivente. Se todos zerarem juntos na mesma vaza, a coroa é decidida nos pontos do monte."],
     ["Modo Campeonato da sala", "5 partidas seguidas na mesma sala, regras clássicas, com os pontos de cada partida acumulando numa tabela (vitórias também contam). Quem tiver mais pontos acumulados depois da 5ª partida é o campeão da sala; se o criador da sala escolher Campeonato de novo na revanche, começa um campeonato novo, com a tabela zerada (ele também pode trocar o modo da revanche). O dono pode zerar a tabela no lobby."],
     ["Convidar e reconectar", "No lobby (e tocando no código da sala na mesa) o botão Compartilhar sala manda link + código — pelo WhatsApp, por exemplo. Quem abre o link já cai na tela inicial com o código preenchido. Se a internet cair ou a aba fechar, reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão, e um aviso discreto mostra enquanto reconecta."],
-    ["Estilo, ajuda e acessibilidade", "São três estilos visuais — Pop, Nanquim (gravura em tinta e papel) e Noturno (neon escuro pra jogar à noite) — e as cartas, o verso, a logo e a taça trocam junto com o estilo. Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na mesa, o botão de ajuda (?) explica o que dá pra fazer agora, com a sua mão e a vaza atual. Em Acessibilidade dá pra ligar contraste reforçado e fonte maior; os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
+    ["Estilo, ajuda e acessibilidade", "São dois estilos visuais — Pop (quadrinhos) e Nanquim (gravura em tinta e papel) — e as cartas, o verso, a logo e a taça trocam junto com o estilo. Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na partida, tudo de configuração fica reunido na engrenagem no topo da mesa: placar e histórico, estilo, som, tamanho da fonte (normal, grande ou muito grande — só as letras crescem, as cartas não), contraste reforçado com todas as letras em negrito máximo com contorno, modo noturno de leitura (a interface fica meio amarelada e suave, como no celular, e as cartas continuam com a cor normal), ajuda do que dá pra fazer agora, compartilhar a sala e sair. Os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
     ["Teclado e controle", "Nos menus principais (início, lobby, fim de partida e janelas), as setas do teclado e o D-pad/analógico do controle movem um foco bem visível; Enter ou o botão A confirma, Esc ou o botão B volta."],
   ];
   return (
@@ -4166,7 +4588,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
         {rules.map(([title, body]) => (
           <section key={title} className="rounded-2xl p-3.5" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
             <h3 className="font-display">{title}</h3>
-            <p className="mt-1 text-sm font-medium leading-relaxed" style={{ color: "#3d372c" }}>{body}</p>
+            <p className="mt-1 text-sm font-medium leading-relaxed" style={{ color: "var(--ink-soft)" }}>{body}</p>
           </section>
         ))}
       </div>
@@ -4305,7 +4727,7 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
 
       <section className="mt-5">
         <h3 className="font-display">Histórico da mesa</h3>
-        <ul className="mt-2 space-y-1.5 text-sm font-medium" style={{ color: "#3d372c" }}>
+        <ul className="mt-2 space-y-1.5 text-sm font-medium" style={{ color: "var(--ink-soft)" }}>
           {[...room.events].reverse().slice(0, 18).map((ev) => (
             <li key={ev.id} className="rounded-xl px-3 py-1.5" style={{ border: "2px solid rgba(20,20,20,0.25)", background: "#ffffff" }}>
               {cleanEventText(ev.text)}

@@ -43,9 +43,14 @@
 // - If the leader opens with a joker, the next suited card defines the
 //   suit everyone must follow; the joker stays the strongest card.
 // - If the deck is exhausted (including running out mid-buy) and the
-//   player whose turn it is has no card of the led suit, they collect
-//   the trick into their own pile and open a new trick with a card of
-//   another suit (a joker may be spent instead of collecting).
+//   player whose turn it is has no card of the led suit, they do NOT
+//   collect on the spot while others still owe a card in the trick:
+//   they pass and the trick continues until everyone has played. If a
+//   later player has the suit (or spends a joker), the trick resolves
+//   normally — highest card takes it. Only if nobody after them has
+//   the suit do the trick cards (plus any pot) go to the first player
+//   who passed, who then opens a new trick with another suit. A joker
+//   may be spent instead of passing. Last to play collects at once.
 // Modes (chosen at room creation, changeable by the host in the lobby):
 // - classico: the rules above.
 // - duplas: exactly 4 players, partners opposite each other (seats 1+3
@@ -224,14 +229,16 @@ export function teamTotals(state: GameState): [number, number] {
 }
 
 export type RoomStatus = "lobby" | "playing" | "finished";
-/** Três estilos: Pop (quadrinhos), Nanquim (gravura) e Noturno (neon escuro). */
-export type ThemeId = "monte" | "nanquim" | "neon";
-export const THEMES: ThemeId[] = ["monte", "nanquim", "neon"];
+/** Dois estilos: Pop (quadrinhos) e Nanquim (gravura). O antigo tema
+ *  Noturno (neon) foi removido: quem tinha ele salvo cai pro Pop, e o
+ *  "modo noturno" virou um filtro de leitura nas configurações. */
+export type ThemeId = "monte" | "nanquim";
+export const THEMES: ThemeId[] = ["monte", "nanquim"];
 
 /**
  * Tema válido de uma sala. Temas removidos caem sem travar: o antigo
- * "Papel" (pergaminho) vira Nanquim; Rosa Elétrico (marmore) e Raio
- * Amarelo (taverna), removidos na rodada dos três estilos, viram Pop —
+ * "Papel" (pergaminho) vira Nanquim; Rosa Elétrico (marmore), Raio
+ * Amarelo (taverna) e o Noturno (neon) viram Pop —
  * salas e preferências salvas antes abrem direto, sem quebrar.
  */
 export function themeOf(raw: string | undefined): ThemeId {
@@ -266,6 +273,14 @@ export interface GameState {
   turnId: string | null;
   forcedCardId: string | null;
   trickNumber: number;
+  /** Quem passou nesta vaza (sem o naipe, baralho esgotado): não joga carta nela. */
+  passedIds?: string[];
+  /**
+   * Primeiro a passar desde a última carta jogada: se ninguém depois dele
+   * tiver o naipe (nem gastar coringa), é ele quem recolhe a vaza no fim.
+   * Carta do naipe/coringa jogada depois limpa a pendência (vaza normal).
+   */
+  pendingCollectorId?: string | null;
   /** Cartas acumuladas de vazas empatadas no topo, aguardando vencedor. */
   pot?: TrickPlay[];
   /** Quem jogou primeiro a maior carta da última vaza empatada (abre a próxima). */
@@ -406,6 +421,8 @@ export function newRoom(
     turnId: null,
     forcedCardId: null,
     trickNumber: 0,
+    passedIds: [],
+    pendingCollectorId: null,
     pot: [],
     potLeaderId: null,
     lastTrick: null,
@@ -460,6 +477,8 @@ export function startGame(state: GameState): void {
   state.trick = [];
   state.ledSuit = null;
   state.forcedCardId = null;
+  state.passedIds = [];
+  state.pendingCollectorId = null;
   state.trickNumber = 1;
   state.pot = [];
   state.potLeaderId = null;
@@ -507,7 +526,10 @@ export interface LegalInfo {
   canDraw: boolean;
   /** The card bought from the suit that must be played now. */
   forcedCardId: string | null;
-  /** Deck exhausted and no suit card: collect the trick and open another. */
+  /**
+   * Deck exhausted and no suit card: pass the trick — collect it at the
+   * end only if nobody after you has the suit; last to play collects now.
+   */
   canCollect: boolean;
 }
 
@@ -517,6 +539,8 @@ export function legalInfo(state: GameState, player: PlayerT): LegalInfo {
   // Mão zerada não joga nem compra de volta: a vaza em andamento é a
   // última e quem zerou só assiste ao fechamento dela.
   if (player.hand.length === 0) return none;
+  // Já passou nesta vaza (sem o naipe): aguarda a resolução dela.
+  if ((state.passedIds ?? []).includes(player.id)) return none;
   if (state.forcedCardId) {
     return { ...none, playableIds: [state.forcedCardId], forcedCardId: state.forcedCardId };
   }
@@ -534,8 +558,8 @@ export function legalInfo(state: GameState, player: PlayerT): LegalInfo {
     // No suit: buy until finding one — or spend the joker instead.
     return { ...none, playableIds: jokers.map((c) => c.id), mustDraw: jokers.length === 0, canDraw: true };
   }
-  // Deck exhausted and no suit card: collect the trick into your pile
-  // and open a new one with another suit — or spend a joker instead.
+  // Deck exhausted and no suit card: pass and let the trick finish —
+  // collect only if nobody after you has the suit — or spend a joker.
   return { ...none, playableIds: jokers.map((c) => c.id), canCollect: player.hand.length > 0 };
 }
 
@@ -561,8 +585,9 @@ export function drawCard(state: GameState, player: PlayerT): { ok: boolean; erro
 /**
  * Compra de uma vez até achar o naipe (um toque só): as cartas compradas
  * ficam na mão e a do naipe fica forçada. Se o baralho acabar antes,
- * devolve forced=false e o jogador recolhe a vaza (canCollect) — abrindo
- * outra, ou encerrando a partida se ela era a última.
+ * devolve forced=false e o jogador passa a vaza (canCollect): ela
+ * continua até todos jogarem e ele só recolhe se ninguém depois dele
+ * tiver o naipe — ou encerra a partida, se ela era a última.
  */
 export function drawUntilSuit(
   state: GameState,
@@ -749,6 +774,7 @@ function closeMatch(
   state.trick = [];
   state.ledSuit = null;
   state.forcedCardId = null;
+  resetTrickPass(state);
   state.pot = [];
   state.potLeaderId = null;
   state.leaderId = null;
@@ -915,19 +941,43 @@ function closeSurvival(
   );
 }
 
-/**
- * Baralho esgotado e sem o naipe na vez: recolhe as cartas da vaza pro
- * próprio monte e abre outra vaza com carta de outro naipe (a mão não
- * tem o naipe antigo, então qualquer carta com naipe serve). Se alguém
- * já zerou a mão nesta vaza, recolher resolve a última vaza (com o
- * pote) e encerra a partida em vez de abrir outra.
- */
-export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; error?: string } {
-  if (finalizeZeroedBetweenTricks(state)) {
-    return { ok: false, error: "A partida já encerrou: um jogador zerou a mão." };
+export function passedIdsOf(state: GameState): string[] {
+  return state.passedIds ?? [];
+}
+
+/** Quem ainda deve carta nesta vaza: na partida, com cartas, sem ter jogado nem passado. */
+function owingPlayers(state: GameState, excludeId?: string): PlayerT[] {
+  const played = new Set(state.trick.map((t) => t.playerId));
+  const passed = new Set(passedIdsOf(state));
+  return activePlayers(state).filter(
+    (p) => p.id !== excludeId && p.hand.length > 0 && !played.has(p.id) && !passed.has(p.id),
+  );
+}
+
+/** Próximo a jogar na ordem da mesa a partir de `fromId` (quem ainda deve carta). */
+function nextOwing(state: GameState, fromId: string): PlayerT | undefined {
+  const owing = new Set(owingPlayers(state).map((p) => p.id));
+  const startIdx = state.players.findIndex((p) => p.id === fromId);
+  for (let step = 1; step <= state.players.length; step++) {
+    const p = state.players[(startIdx + step) % state.players.length];
+    if (p && owing.has(p.id)) return p;
   }
-  const info = legalInfo(state, player);
-  if (!info.canCollect) return { ok: false, error: "Você não pode recolher a vaza agora." };
+  return undefined;
+}
+
+function resetTrickPass(state: GameState): void {
+  state.passedIds = [];
+  state.pendingCollectorId = null;
+}
+
+/**
+ * Entrega a vaza recolhida (cartas da mesa + pote) a quem recolheu e
+ * abre outra vaza com ele — ou encerra a partida, se alguém já zerou a
+ * mão nesta vaza (última vaza) / sobrou um só na Sobrevivência.
+ * `delayed`: a recolhida só se confirmou no fim da vaza, porque ninguém
+ * depois de quem passou tinha o naipe.
+ */
+function awardCollect(state: GameState, player: PlayerT, delayed: boolean): { ok: boolean } {
   const zeroed = zeroedPlayer(state);
   const survival = modeOf(state) === "sobrevivencia";
   const trickPlays = state.trick;
@@ -950,19 +1000,28 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
     state,
     "collect",
     player.id,
-    zeroed
-      ? potCount > 0
-        ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a última vaza e o pote acumulado (+${taken} pontos).`
-        : `${player.name} não tinha o naipe e o baralho acabou — recolheu a última vaza (+${taken} pontos).`
-      : potCount > 0
-        ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} e o pote acumulado (+${taken} pontos) e abre outra.`
-        : `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} (+${taken} pontos) e abre outra.`,
+    delayed
+      ? zeroed
+        ? potCount > 0
+          ? `Ninguém mais tinha o naipe: ${player.name} recolheu a última vaza e o pote acumulado (+${taken} pontos).`
+          : `Ninguém mais tinha o naipe: ${player.name} recolheu a última vaza (+${taken} pontos).`
+        : potCount > 0
+          ? `Ninguém mais tinha o naipe: ${player.name} recolheu a vaza ${state.trickNumber} e o pote acumulado (+${taken} pontos) e abre outra.`
+          : `Ninguém mais tinha o naipe: ${player.name} recolheu a vaza ${state.trickNumber} (+${taken} pontos) e abre outra.`
+      : zeroed
+        ? potCount > 0
+          ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a última vaza e o pote acumulado (+${taken} pontos).`
+          : `${player.name} não tinha o naipe e o baralho acabou — recolheu a última vaza (+${taken} pontos).`
+        : potCount > 0
+          ? `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} e o pote acumulado (+${taken} pontos) e abre outra.`
+          : `${player.name} não tinha o naipe e o baralho acabou — recolheu a vaza ${state.trickNumber} (+${taken} pontos) e abre outra.`,
   );
   state.pot = [];
   state.potLeaderId = null;
   state.trick = [];
   state.ledSuit = null;
   state.forcedCardId = null;
+  resetTrickPass(state);
   state.trickNumber += 1;
   if (survival) {
     markEliminated(state);
@@ -1003,6 +1062,48 @@ export function collectTrick(state: GameState, player: PlayerT): { ok: boolean; 
   state.leaderId = player.id;
   setTurn(state, player.id);
   return { ok: true };
+}
+
+/**
+ * Baralho esgotado e sem o naipe na vez (coringa pode ser gasto em vez
+ * disso): se ainda há quem deva carta nesta vaza, o jogador PASSA — a
+ * rodada continua até todos jogarem. Se alguém depois dele tiver o
+ * naipe (ou gastar coringa), a vaza resolve normal e a maior carta
+ * fica com ela; se ninguém mais tiver, as cartas vão pros pontos de
+ * quem passou primeiro, que abre outra vaza. Sendo o último a jogar,
+ * recolhe na hora (ou entrega a quem já tinha passado antes dele).
+ */
+export function collectTrick(
+  state: GameState,
+  player: PlayerT,
+): { ok: boolean; error?: string; passed?: boolean } {
+  if (finalizeZeroedBetweenTricks(state)) {
+    return { ok: false, error: "A partida já encerrou: um jogador zerou a mão." };
+  }
+  const info = legalInfo(state, player);
+  if (!info.canCollect) return { ok: false, error: "Você não pode recolher a vaza agora." };
+  const owing = owingPlayers(state, player.id);
+  if (owing.length > 0) {
+    state.passedIds = [...passedIdsOf(state), player.id];
+    const firstPasser = !state.pendingCollectorId;
+    if (firstPasser) state.pendingCollectorId = player.id;
+    state.lastMoveAt = Date.now();
+    pushEvent(
+      state,
+      "collect",
+      player.id,
+      firstPasser
+        ? `${player.name} não tem o naipe e o baralho acabou — passou a vez. A vaza continua: se ninguém mais tiver o naipe, as cartas são de ${player.name}.`
+        : `${player.name} também não tem o naipe e passou a vez.`,
+    );
+    const next = nextOwing(state, player.id) ?? owing[0];
+    if (next) setTurn(state, next.id);
+    return { ok: true, passed: true };
+  }
+  // Ninguém mais deve carta: recolhe quem passou primeiro (pode ser
+  // outro jogador, se este era o último e também não tinha o naipe).
+  const recipient = playerById(state, state.pendingCollectorId ?? null) ?? player;
+  return awardCollect(state, recipient, recipient.id !== player.id);
 }
 
 function resolveTrick(state: GameState): void {
@@ -1068,6 +1169,7 @@ function resolveTrick(state: GameState): void {
   state.trick = [];
   state.ledSuit = null;
   state.forcedCardId = null;
+  resetTrickPass(state);
   state.trickNumber += 1;
 
   if (zeroed) {
@@ -1209,6 +1311,11 @@ export function playCard(state: GameState, player: PlayerT, cardId: string): { o
   const [card] = player.hand.splice(idx, 1) as [CardT];
   if (state.ledSuit === null && card.suit !== null) state.ledSuit = card.suit;
   state.trick.push({ playerId: player.id, card });
+  // Alguém depois de quem passou tinha o naipe (ou gastou coringa): a
+  // recolhida pendente cai e a vaza resolve normal — maior carta leva.
+  if (state.pendingCollectorId && state.pendingCollectorId !== player.id) {
+    state.pendingCollectorId = null;
+  }
   state.forcedCardId = null;
   state.lastMoveAt = Date.now();
   if (card.suit === null) {
@@ -1237,19 +1344,13 @@ export function playCard(state: GameState, player: PlayerT, cardId: string): { o
     );
   }
 
-  // Next player who still owes a card in this trick (empty hands sit out).
-  const playedIds = new Set(state.trick.map((t) => t.playerId));
-  const startIdx = state.players.findIndex((p) => p.id === player.id);
-  let next: PlayerT | undefined;
-  for (let step = 1; step <= state.players.length; step++) {
-    const p = state.players[(startIdx + step) % state.players.length];
-    if (p && !p.spectating && !playedIds.has(p.id) && p.hand.length > 0) {
-      next = p;
-      break;
-    }
-  }
+  // Next player who still owes a card in this trick (empty hands and
+  // players who passed without the suit sit out the rest of it).
+  const next = nextOwing(state, player.id);
   if (!next) {
-    resolveTrick(state);
+    const collector = playerById(state, state.pendingCollectorId ?? null);
+    if (collector) awardCollect(state, collector, true);
+    else resolveTrick(state);
   } else {
     setTurn(state, next.id);
   }
@@ -1268,7 +1369,8 @@ export function cardLabel(card: CardT): string {
  * - tem o naipe: joga a MAIOR carta do naipe;
  * - não tem: compra automaticamente até vir o naipe e joga essa carta;
  * - abrindo a vaza: maior carta com naipe (coringa só se for o que há);
- * - baralho esgotado sem o naipe: recolhe a vaza e abre outra.
+ * - baralho esgotado sem o naipe: passa a vaza (recolhe no fim só se
+ *   ninguém depois tiver o naipe); sendo o último, recolhe e abre outra.
  * Na última vaza joga a carta devida normalmente; depois do fim, nada.
  */
 export function autoPlayTurn(state: GameState): boolean {
@@ -1302,11 +1404,13 @@ export function autoPlayTurn(state: GameState): boolean {
       return playCard(state, player, state.forcedCardId).ok;
     }
   }
-  // Baralho esgotado sem o naipe: recolhe a vaza e abre outra com a
-  // maior carta de outro naipe (coringa só se for o que há).
+  // Baralho esgotado sem o naipe: passa a vaza pra quem ainda joga — só
+  // recolhe (e abre outra com a maior carta de outro naipe) se era o
+  // último a jogar e ninguém depois tinha o naipe.
   if (legalInfo(state, player).canCollect) {
     if (!collectTrick(state, player).ok) return false;
     if (state.status !== "playing") return true; // última vaza recolhida: partida encerrada
+    if (state.turnId !== player.id || state.trick.length > 0) return true; // passou: vaza continua
     const lead = [...player.hand.filter((c) => c.suit !== null)].sort(byRankDesc)[0]
       ?? player.hand.find((c) => c.suit === null);
     return lead ? playCard(state, player, lead.id).ok : false;
@@ -1335,7 +1439,8 @@ export function enforceTurnTimeout(state: GameState, now = Date.now()): boolean 
  * Robô estrategista (todos os modos), decisão imediata a partir da mesa:
  *
  * Regras principais sempre respeitadas: carta forçada é jogada, sem o
- * naipe compra até achar (ou recolhe com o baralho esgotado), coringa é
+ * naipe compra até achar (ou passa a vaza com o baralho esgotado, recolhendo
+ * só se ninguém depois tiver o naipe), coringa é
  * opcional e guardado para quando vale.
  *
  * - Duplas: se o parceiro já está vencendo a vaza sozinho, joga a MENOR
@@ -1377,21 +1482,15 @@ export function botStep(state: GameState): boolean {
   const tableValue = potPoints + trickPoints;
 
   if (info.forcedCardId) return play(bot.hand.find((c) => c.id === info.forcedCardId));
-  if (info.canCollect) {
-    // Recolher é sempre bom: leva vaza + pote sem gastar carta e abre a
-    // próxima (na última vaza, encerra levando tudo). A abertura vem no
-    // tick seguinte, pra todo mundo ver a recolhida na mesa.
-    return collectTrick(state, bot).ok;
-  }
-
   const playable = bot.hand.filter((c) => info.playableIds.includes(c.id));
   const joker = playable.find((c) => c.suit === null);
   const suitPlays = playable.filter((c) => c.suit !== null).sort(byRank);
 
   // Quem ainda joga depois do robô nesta vaza (posição na mesa).
   const playedIds = new Set(state.trick.map((t) => t.playerId));
+  const passedIds = new Set(passedIdsOf(state));
   const remainingAfter = activePlayers(state).filter(
-    (p) => p.id !== bot.id && !playedIds.has(p.id) && p.hand.length > 0,
+    (p) => p.id !== bot.id && !playedIds.has(p.id) && !passedIds.has(p.id) && p.hand.length > 0,
   ).length;
   const isLast = remainingAfter === 0;
 
@@ -1421,6 +1520,24 @@ export function botStep(state: GameState): boolean {
     contenders.length === 1 && partnerOf((contenders[0] as TrickPlay).playerId);
   const partnerTiedTop = contenders.length > 1 && contenders.some((t) => partnerOf(t.playerId));
 
+  // Baralho esgotado sem o naipe: passar é o caminho — a vaza continua
+  // pra quem ainda joga e o robô só recolhe no fim se ninguém depois
+  // tiver o naipe (sendo o último, recolhe na hora). Coringa só sai se
+  // a mesa vale muito, porque passar pode entregar a vaza a quem tiver
+  // o naipe depois; sendo o último, recolher já garante tudo.
+  if (info.canCollect) {
+    const jokerWorthIt =
+      !!joker &&
+      !jokerOnTable &&
+      !isLast &&
+      !partnerWinningAlone &&
+      (tableValue >= 7 ||
+        (finalTrick && tableValue >= 4) ||
+        (mode === "coringa-maluco" && tableValue >= 5));
+    if (jokerWorthIt) return play(joker);
+    return collectTrick(state, bot).ok;
+  }
+
   // Sem o naipe: comprar é o padrão (a carta forçada pode até vencer, e
   // as compradas viram pontos da mão). Coringa só pra levar mesa cheia
   // de adversário — nunca pra roubar vaza do parceiro.
@@ -1440,7 +1557,8 @@ export function botStep(state: GameState): boolean {
     if (result.forced && state.forcedCardId) {
       return play(bot.hand.find((c) => c.id === state.forcedCardId));
     }
-    // Baralho esgotado sem o naipe: recolhe vaza + pote (ou encerra).
+    // Baralho esgotado sem o naipe: passa a vaza (recolhe no fim se
+    // ninguém depois tiver o naipe; sendo o último, recolhe na hora).
     return collectTrick(state, bot).ok;
   }
 

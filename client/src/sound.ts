@@ -1,7 +1,8 @@
 // Sons reais do Rei do Monte — amostras de cartas de verdade (pacote
 // Casino Audio + UI Audio do Kenney, CC0), suavizadas com passa-baixas e
 // aprovadas pelo Richard uma a uma; os avisos de vez são blups macios
-// (sua vez, passar a vez, sair da sala) — sem relógio, tic-tac nem sino —
+// (sua vez, sair da sala) e passar a vez é um deslize real curto
+// (opção A aprovada) — sem relógio, tic-tac nem sino —
 // jogador entrando na sala/lobby ou assistindo são duas notas suaves
 // subindo e jogador saindo, o par descendo; revanche começa com um
 // embaralhar curto e selecionar carta na mão, um deslize curto real.
@@ -1320,54 +1321,74 @@ const SAMPLES: Record<SampleName, string> = {
     "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq//swxPIACaiXK7mmgADUhuRznmABqqqq" +
     "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
     "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
-  pass: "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" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/+1DE/4AE7Cs75+3kov0d5X65oARVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVUxB" +
-    "TUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVTE" +
-    "FNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//tQxOmAE7Wn" +
-    "O/nKkAAAADSDgAAEVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVf/7EMTWA8AAAaQAAAAgAAA0gAAABFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVV//sQxNYDwAABpAAAACAAADSAAAAEVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/+xDE1g" +
-    "PAAAGkAAAAIAAANIAAAARVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVf/7EMTWA8AAAaQAAAAgAAA0gAAABFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//sQxNYDwAABpAAAACAAADSAAAAEVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/+xDE1gPAAAGkAAAAIAAANIAAAARVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/7" +
-    "EMTWA8AAAaQAAAAgAAA0gAAABFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
-    "VVVVVVVVVVVVVVVVVVVVVVVVVV",
+  pass: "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" +
+    "AI6szxKsMSsBrhbiWPYZMGVgDCbctDHrLCqIk4sBgIxMzM21YzCxgzwlIwq+2tKiV9Z1S2Or2CvCtSgpm2JVIM6w1DOpYEf8ZZ/t" +
+    "ssPpkTGsBl3qGTrRjXhrApMGP6ShgakZOJg+twVAP+xV3qVMQU1FMy4xMDBVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
+    "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV" +
+    "VVUABKBoky1YGPOLDSsGoFgeFYgDuNg+BqHQWj2Pg7FVIrLIlDyUzxGpJGlOzOzxaiRpcLRq1EgUSIJoJETizI2W2aNOKvN//Ztx" +
+    "n//ypKPhaJz/+3LE2oINPOkTLBhxghK0IImEjXhV5Uts0zs//mmvNlnyqeNypZ3ynbZpy0FzTt8/7/cqXxI0q8qXzZp42ZZ2vOzu" +
+    "15s0+drxIicaBGJgJqBQ0FRX/SCwjMgJug0KqkxBTUUzLjEwMKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqv/7cMS7A9NFotZMMMXAAAA0gAAABKqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq" +
+    "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo=",
   enter: "SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYzLjE2LjEwMAAAAAAAAAAAAAAA//tAxAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAAHAAAKFg" +
     "BaWlpaWlpaWlpaWlpaWn5+fn5+fn5+fn5+fn5+nZ2dnZ2dnZ2dnZ2dnZ23t7e3t7e3t7e3t7e3t7fR0dHR0dHR0dHR0dHR0evr6+vr6+vr6+vr" +
     "6+vr//////////////////8AAAAATGF2YzYzLjI0AAAAAAAAAAAAAAAAJAPLAAAAAAAAChbGDn1VAAAAAAD/+8DEAAADOAEntAAAA58zJ38zkA" +
@@ -1668,6 +1689,57 @@ const SAMPLES: Record<SampleName, string> = {
     "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
 };
 
+/** Volumes separados que o jogador ajusta nas configurações (sliders):
+ *  botões (cliques e voltar), interface (avisos de vez, entrar/sair,
+ *  selecionar carta) e efeitos do jogo (cartas, vazas, vitória). */
+export type VolumeCategory = "botoes" | "interface" | "efeitos";
+const CATEGORY: Record<SampleName, VolumeCategory> = {
+  click: "botoes",
+  back: "botoes",
+  enter: "interface",
+  joined: "interface",
+  playerLeft: "interface",
+  yourTurn: "interface",
+  pass: "interface",
+  invalid: "interface",
+  select: "interface",
+  deal: "efeitos",
+  drag: "efeitos",
+  draw: "efeitos",
+  land: "efeitos",
+  shuffle: "efeitos",
+  rematch: "efeitos",
+  collect: "efeitos",
+  tie: "efeitos",
+  victory: "efeitos",
+  defeat: "efeitos",
+};
+const clamp01 = (v: unknown): number =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+function loadVolumes(): Record<VolumeCategory, number> {
+  try {
+    const raw = JSON.parse(storageGet("rei-volumes") ?? "{}") as Partial<Record<VolumeCategory, number>>;
+    return { botoes: clamp01(raw.botoes), interface: clamp01(raw.interface), efeitos: clamp01(raw.efeitos) };
+  } catch {
+    return { botoes: 1, interface: 1, efeitos: 1 };
+  }
+}
+let volumes = loadVolumes();
+export function getVolumes(): Record<VolumeCategory, number> {
+  return { ...volumes };
+}
+/** Aplica na hora (o próximo som já sai no volume novo) e salva no aparelho. */
+export function setVolume(cat: VolumeCategory, v: number): void {
+  volumes = { ...volumes, [cat]: clamp01(v) };
+  storageSet("rei-volumes", JSON.stringify(volumes));
+}
+/** Amostra curta da categoria, pro jogador ouvir o volume enquanto arrasta. */
+export function previewVolume(cat: VolumeCategory): void {
+  if (cat === "botoes") play("click", { gain: 0.55, vary: false });
+  else if (cat === "interface") play("pass", { gain: 0.55, vary: false });
+  else play("land", { gain: 0.9, vary: false });
+}
+
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let enabled = storageGet("rei-som") !== "off";
@@ -1763,6 +1835,7 @@ interface PlayOpts {
 }
 
 function play(name: SampleName, opts: PlayOpts = {}): void {
+  if (volumes[CATEGORY[name]] <= 0.001) return;
   const audio = ac();
   if (!audio || !master) return;
   const requestedAt = performance.now();
@@ -1776,7 +1849,7 @@ function play(name: SampleName, opts: PlayOpts = {}): void {
     const when = ctx.currentTime + Math.max(0, delay - elapsed);
     const vary = opts.vary ?? true;
     const rate = (opts.rate ?? 1) * (vary ? 0.97 + Math.random() * 0.06 : 1);
-    const gain = (opts.gain ?? 1) * (vary ? 0.92 + Math.random() * 0.16 : 1);
+    const gain = (opts.gain ?? 1) * volumes[CATEGORY[name]] * (vary ? 0.92 + Math.random() * 0.16 : 1);
     const offset = Math.min(opts.offset ?? 0, Math.max(0, buffer.duration - 0.05));
     const available = (buffer.duration - offset) / rate;
     const duration = Math.min(opts.duration ?? available, available);
@@ -1912,12 +1985,13 @@ export const sfx = {
     if (guard("yourTurn", 900)) play("yourTurn", { gain: 0.45, delay: 0.12 });
   },
   /**
-   * A vez passou pra outro jogador: blup-blup subindo, baixinho e logo
-   * depois do pouso da carta. Quando a vez chega em você quem toca é o
-   * yourTurn — nunca os dois juntos. O timer não tem som nenhum.
+   * A vez passou pra outro jogador: deslize real curto (opção A
+   * aprovada pelo Richard), logo depois do pouso da carta. Quando a vez
+   * chega em você quem toca é o yourTurn — nunca os dois juntos. O
+   * timer não tem som nenhum.
    */
   passTurn() {
-    if (guard("pass", 500)) play("pass", { gain: 0.38, delay: 0.15, vary: false });
+    if (guard("pass", 500)) play("pass", { gain: 0.55, delay: 0.12, vary: false });
   },
   /** Carta que não pode ser jogada agora. */
   invalid() {
