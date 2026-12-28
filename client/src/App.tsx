@@ -3044,17 +3044,18 @@ function Table(props: {
           </div>
         )}
 
-        {/* placar sempre visível no cantinho, sem abrir nada: vidro
-            translúcido (liquid glass) em duas colunas baixinhas, com o
-            nome inteiro de cada jogador — ocupa pouco da mesa e as
-            cartas da vaza aparecem através dele. Ordem pelos pontos
-            (desce a 1ª coluna, depois a 2ª); o líder fica em destaque
-            na linha dele, sem moeda aqui (a moeda fica só na bolinha). */}
+        {/* placar sempre visível no cantinho, sem abrir nada: painel
+            sólido de quadrinhos (branco, tinta grossa, sombra dura —
+            igual ao do site ao vivo, sem liquid glass) em duas colunas
+            baixinhas, com o nome inteiro de cada jogador. Ordem pelos
+            pontos (desce a 1ª coluna, depois a 2ª); líder e quem está
+            na vez ficam com a linha amarela, sem moeda aqui (a moeda
+            fica só na bolinha). */}
         <div
           aria-label={`Placar: ${scoreRanked
             .map((p) => `${p.id === room.you.playerId ? "Você" : p.name} ${p.pile} pontos`)
             .join(", ")}`}
-          className="glass-panel absolute bottom-2 left-2 z-10 w-[min(208px,57%)] rounded-2xl px-2.5 py-1.5 sm:w-[232px]"
+          className="comic-panel absolute bottom-2 left-2 z-10 w-[min(208px,57%)] px-2.5 py-1.5 sm:w-[232px]"
         >
           <div className="font-display text-[9px] uppercase leading-[1.5] tracking-widest opacity-70">
             Placar
@@ -3067,7 +3068,12 @@ function Table(props: {
               <li
                 key={p.id}
                 title={`${p.id === room.you.playerId ? "Você" : p.name}${room.mode === "duplas" && p.team !== null ? ` · dupla ${p.team === 0 ? "A" : "B"}` : ""}${isLeaderPlayer(p) ? " · líder nos pontos" : ""}`}
-                className={`flex min-w-0 items-center gap-1 rounded-md px-1 text-[11px] font-black leading-[19px]${isLeaderPlayer(p) ? " glass-row-leader" : ""}${room.turnId === p.id && room.status === "playing" ? " glass-row-turn" : ""}`}
+                className="flex min-w-0 items-center gap-1 rounded-md px-1 text-[11px] font-black leading-[19px]"
+                style={
+                  isLeaderPlayer(p) || (room.turnId === p.id && room.status === "playing")
+                    ? { background: "var(--accent)", boxShadow: "inset 0 0 0 1.5px var(--ink-line)" }
+                    : undefined
+                }
               >
                 <span
                   aria-hidden
@@ -3105,7 +3111,7 @@ function Table(props: {
                   ? `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você recolheu" : `${lastTrickWinnerAny?.name} recolheu`}${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : " e a carta saiu de jogo"}, sem ponto`
                   : `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} ganhou e somou ${room.lastTrick.potCards} pontos`
             }
-            className="glass-panel absolute bottom-2 right-2 z-10 inline-flex max-w-[38%] items-center gap-1.5 truncate rounded-full py-1 pl-1.5 pr-2.5 text-[11px] font-black leading-tight sm:max-w-[38%]"
+            className="comic-chip absolute bottom-2 right-2 z-10 inline-flex max-w-[38%] items-center gap-1.5 truncate rounded-full py-1 pl-1.5 pr-2.5 text-[11px] font-black leading-tight sm:max-w-[38%]"
           >
             <CoinMark size={15} />
             {!room.lastTrick.tied && lastTrickWinnerAny && (
@@ -3730,11 +3736,21 @@ const Hand = memo(function Hand(props: {
                 marginLeft: i === 0 ? 0 : -(w - step),
                 transform: `translate3d(${shiftX}px, ${lift}px, 0) rotate(${angle}deg) scale(${scale})`,
                 transformOrigin: "50% 115%",
-                transition: "transform 0.16s cubic-bezier(0.22, 1.15, 0.36, 1), opacity 0.14s ease-out",
-                // Carta sempre opaca, como era: nada de transparência na
-                // mão. Quem marca a jogável é o anel amarelo + o lift;
-                // só o lugar da carta arrastada apaga enquanto ela voa.
+                transition: "transform 0.16s cubic-bezier(0.22, 1.15, 0.36, 1), opacity 0.14s ease-out, filter 0.18s ease-out",
+                // Na sua vez, a carta que não pode ser jogada fica
+                // levemente apagada (dessaturada e um pouco mais escura,
+                // sem transparência — nada de ver a carta de trás através
+                // dela), pra jogável acesa saltar aos olhos. Ao passar o
+                // dedo por cima ela clareia um pouco pra dar pra ler.
+                // Fora da sua vez a mão inteira volta ao normal, e só o
+                // lugar da carta arrastada apaga enquanto ela voa.
                 opacity: isDragged ? 0.16 : 1,
+                filter:
+                  props.myTurn && !playable && !isDragged
+                    ? isFocus
+                      ? "saturate(0.65) brightness(0.95)"
+                      : "saturate(0.4) brightness(0.85)"
+                    : undefined,
                 zIndex: isFocus ? 60 : dist === 1 ? 40 : playable ? 20 + i : i,
                 background: "transparent",
                 border: "none",
