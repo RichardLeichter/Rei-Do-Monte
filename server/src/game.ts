@@ -350,12 +350,26 @@ export function roomCode(): string {
   return Array.from(buf, (n) => chars[n % chars.length]).join("");
 }
 
+/**
+ * Inteiro uniforme em [0, n) sem viés: sorteia de crypto.getRandomValues
+ * e rejeita valores na cauda que o módulo favoreceria (rejection sampling).
+ * Humano e robô recebem do mesmo baralho, embaralhado do mesmo jeito —
+ * ninguém tem carta melhor por ser robô.
+ */
+function randomBelow(n: number): number {
+  const limit = Math.floor(0x100000000 / n) * n;
+  const buf = new Uint32Array(1);
+  do {
+    crypto.getRandomValues(buf);
+  } while ((buf[0] ?? 0) >= limit);
+  return (buf[0] ?? 0) % n;
+}
+
+/** Fisher-Yates com sorteio uniforme: toda ordem do baralho é igualmente provável. */
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
-  const buf = new Uint32Array(a.length);
-  crypto.getRandomValues(buf);
   for (let i = a.length - 1; i > 0; i--) {
-    const j = (buf[i] ?? 0) % (i + 1);
+    const j = randomBelow(i + 1);
     const tmp = a[i] as T;
     a[i] = a[j] as T;
     a[j] = tmp;
@@ -502,7 +516,7 @@ export function startGame(state: GameState): void {
       if (card) p.hand.push(card);
     }
   }
-  const leader = state.players[Math.floor(Math.random() * state.players.length)] ?? state.players[0];
+  const leader = state.players[randomBelow(state.players.length)] ?? state.players[0];
   state.leaderId = leader?.id ?? null;
   state.status = "playing";
   setTurn(state, state.leaderId);

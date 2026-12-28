@@ -37,13 +37,13 @@ type ThemeId = Room["theme"];
 type GameMode = Room["mode"];
 
 const MODE_META: { id: GameMode; name: string; short: string; desc: string }[] = [
-  { id: "classico", name: "Clássico", short: "Clássico", desc: "Regras originais: 2 a 6 jogadores, mão de 3, coringa opcional e mais forte." },
-  { id: "duplas", name: "Duplas 2×2", short: "Duplas", desc: "4 jogadores, parceiros frente a frente. A moeda de líder é da dupla com mais pontos somados." },
-  { id: "sem-coringa", name: "Sem coringa", short: "Sem coringa", desc: "Baralhos sem coringas: só o naipe manda, sem carta de fuga." },
-  { id: "coringa-maluco", name: "Coringa Maluco", short: "Coringa Maluco", desc: "Cada coringa levado numa vaza, pote ou recolhida vale 2 pontos em vez de 1." },
-  { id: "curta", name: "Partida curta", short: "Curta", desc: "1 baralho só e mão inicial de 5 cartas: partida rápida do começo ao fim." },
-  { id: "sobrevivencia", name: "Sobrevivência", short: "Sobreviver", desc: "Zerar a mão elimina (não encerra). Vence quem ficar por último com cartas." },
-  { id: "campeonato", name: "Campeonato da sala", short: "Campeonato", desc: "5 partidas seguidas na mesma sala, com os pontos acumulando numa tabela." },
+  { id: "classico", name: "Clássico", short: "Clássico", desc: "2 a 6 jogadores · mão de 3" },
+  { id: "duplas", name: "Duplas 2×2", short: "Duplas", desc: "Parceiros frente a frente" },
+  { id: "sem-coringa", name: "Sem coringa", short: "Sem coringa", desc: "Sem coringas" },
+  { id: "coringa-maluco", name: "Coringa Maluco", short: "Coringa Maluco", desc: "Coringa levado vale 2" },
+  { id: "curta", name: "Partida curta", short: "Curta", desc: "1 baralho · mão de 5" },
+  { id: "sobrevivencia", name: "Sobrevivência", short: "Sobreviver", desc: "Último com cartas vence" },
+  { id: "campeonato", name: "Campeonato da sala", short: "Campeonato", desc: "5 partidas · pontos acumulam" },
 ];
 function modeMeta(mode: GameMode) {
   return MODE_META.find((m) => m.id === mode) ?? MODE_META[0]!;
@@ -114,8 +114,8 @@ function isTransientError(e: unknown): boolean {
 }
 
 const THEME_META: { id: ThemeId; name: string; short: string; desc: string }[] = [
-  { id: "monte", name: "Pop", short: "Pop", desc: "Quadrinhos: azul vivo, rosa chiclete e raio amarelo" },
-  { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Gravura em tinta e papel envelhecido" },
+  { id: "monte", name: "Pop", short: "Pop", desc: "Quadrinhos" },
+  { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Tinta e papel" },
 ];
 /** Preferência salva de tema removido cai pro Pop, sem travar
  *  (inclusive o antigo tema Noturno, "neon"). */
@@ -777,9 +777,6 @@ export function App() {
           <p className="font-display text-xl">
             {roomQuery.isPending && online ? `Entrando na sala ${session.code}…` : `Reconectando à sala ${session.code}…`}
           </p>
-          <p className="max-w-sm text-sm font-semibold" style={{ color: "var(--page-dim)" }}>
-            Sua cadeira e sua mão estão guardadas. Assim que a conexão voltar, você cai de volta no mesmo lugar.
-          </p>
           <button
             type="button"
             data-sfx="back"
@@ -962,7 +959,7 @@ export function App() {
 
 /* ---------------- Ícones ---------------- */
 
-type IconName = "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share" | "a11y" | "gear";
+type IconName = "layers" | "volume" | "volume-x" | "help" | "x" | "check" | "share" | "gear";
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const common = {
@@ -1019,14 +1016,6 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
           <circle cx="17.5" cy="5.5" r="2.6" />
           <circle cx="17.5" cy="18.5" r="2.6" />
           <path d="m8.3 10.8 6.9-4M8.3 13.2l6.9 4" />
-        </svg>
-      );
-    case "a11y":
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="4.6" r="1.9" fill="currentColor" stroke="none" />
-          <path d="M4 9.2c2.7.7 5.3 1 8 1s5.3-.3 8-1" />
-          <path d="M12 10.2v4.3l-2.6 6M12 14.5l2.6 6" />
         </svg>
       );
     case "gear":
@@ -1211,7 +1200,7 @@ function ModeCards(props: {
           })}
         </div>
         <p className="mt-1.5 text-center text-xs font-bold" style={{ color: "var(--page-dim)" }} role="status">
-          Modo: {modeMeta(props.value).name} — {modeMeta(props.value).desc}
+          {modeMeta(props.value).desc}
         </p>
       </div>
     );
@@ -1268,7 +1257,7 @@ function ModeCards(props: {
         })}
       </div>
       <p className="mt-1.5 break-words text-xs font-bold" style={{ color: "var(--page-dim)" }} role="status">
-        Modo: {modeMeta(props.value).name} — {modeMeta(props.value).desc}
+        {modeMeta(props.value).desc}
       </p>
     </div>
   );
@@ -1336,11 +1325,9 @@ function Home(props: {
     <main className="anim-screen-in relative z-[1] mx-auto flex min-h-[100dvh] w-full min-w-0 max-w-[1440px] flex-col px-3 pb-safe pt-3 min-[420px]:px-4 sm:px-6 sm:pt-4 lg:px-10 xl:px-14">
       {/* topo: ajuda e som */}
       <div className="flex items-center justify-end gap-2">
-        <span className="mr-auto hidden text-xs font-black uppercase tracking-wide sm:block" style={{ color: "var(--page-dim)" }}>
-          Setas ou controle movem o foco · A confirma · B volta
-        </span>
-        <IconBtn label="Acessibilidade" onClick={props.onA11y}>
-          <Icon name="a11y" />
+        <span className="mr-auto" />
+        <IconBtn label="Configurações" onClick={props.onA11y}>
+          <Icon name="gear" />
         </IconBtn>
         <IconBtn label="Como jogar" onClick={props.onRules}>
           <Icon name="help" />
@@ -1412,9 +1399,6 @@ function Home(props: {
         {/* 1) Jogar agora */}
         <div className="comic-panel flex min-w-0 flex-col p-3.5 min-[420px]:p-4 lg:p-5">
           <h2 className="font-display text-lg uppercase tracking-wide">Jogar agora</h2>
-          <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
-            Partida rápida contra robôs, no modo {modeMeta(mode).name}.
-          </p>
           <button
             type="button"
             data-nav-primary="true"
@@ -1444,24 +1428,11 @@ function Home(props: {
             />
           </div>
           <RitmoPicker value={turnSeconds} onChange={setTurnSeconds} />
-          {mode === "duplas" && (
-            <p className="mt-2 text-xs font-bold" style={{ color: "var(--muted)" }}>
-              Duplas: você + 3 robôs, parceiros frente a frente.
-            </p>
-          )}
-          {mode === "curta" && (
-            <p className="mt-2 text-xs font-bold" style={{ color: "var(--muted)" }}>
-              Partida curta: 1 baralho e mão inicial de 5 cartas.
-            </p>
-          )}
         </div>
 
         {/* 2) Criar sala */}
         <div className="comic-panel flex min-w-0 flex-col p-3.5 min-[420px]:p-4 lg:p-5">
           <h2 className="font-display text-lg uppercase tracking-wide">Criar sala</h2>
-          <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
-            Você recebe um código e um link pra compartilhar com os amigos. Robôs podem completar a mesa.
-          </p>
           <div className="mt-3 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
             <Stepper
               label="Jogadores"
@@ -1497,13 +1468,9 @@ function Home(props: {
         {/* 3) Entrar com código */}
         <div ref={joinRef} className="comic-panel flex min-w-0 flex-col p-3.5 min-[420px]:p-4 lg:p-5">
           <h2 className="font-display text-lg uppercase tracking-wide">Entrar com código</h2>
-          {props.inviteCode ? (
+          {props.inviteCode && (
             <p role="status" className="mt-0.5 text-sm font-bold" style={{ color: "var(--muted)" }}>
-              Convite pra sala {props.inviteCode}: o código já veio preenchido — confira seu nome e toque em Entrar.
-            </p>
-          ) : (
-            <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              Digite o código que seu amigo mandou — ou abra o link de convite que ele já vem preenchido.
+              Convite: sala {props.inviteCode}
             </p>
           )}
           <div className="mt-3 flex min-w-0 gap-2 min-[420px]:gap-2.5">
@@ -1527,10 +1494,6 @@ function Home(props: {
               Entrar
             </button>
           </div>
-          <p className="mt-3 text-xs font-medium leading-relaxed" style={{ color: "var(--muted)" }}>
-            Caiu da partida? Reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão. A partida
-            já começou? Você entra assistindo e joga na próxima.
-          </p>
         </div>
       </section>
 
@@ -1698,14 +1661,6 @@ function ThemeModal(props: {
   const shown = props.preview ?? props.current;
   return (
     <Modal title="Estilo do jogo" onClose={props.onClose}>
-      <p className="mb-3 text-sm font-medium" style={{ color: "var(--muted)" }}>
-        Passe o mouse, o dedo ou o foco sobre um estilo para ver a tela inteira nele — toque para aplicar.{" "}
-        {props.inRoom
-          ? props.isHost
-            ? "Como dono da sala, seu estilo vale pra mesa toda. Cada amigo ainda pode escolher o próprio."
-            : "Escolha o seu estilo — só muda na sua tela."
-          : "Escolha o estilo da sua próxima partida."}
-      </p>
       {/* prévia ao vivo: mini-mesa no estilo em foco */}
       <div
         data-theme={shown}
@@ -1819,9 +1774,8 @@ function Lobby(props: {
         <CoinMark size={68} />
         <h1 className="font-display title-pop mt-2 -rotate-1 break-words text-[clamp(30px,9vw,36px)] leading-tight lg:text-5xl">Sala de espera</h1>
         <p className="mt-2 text-sm font-bold" role="status" style={{ color: "var(--page-dim)" }}>
-          Modo {meta.name} — {meta.desc}
-          {room.mode === "campeonato" &&
-            ` Partidas somadas: ${room.champMatchesDone} de ${room.championshipMatches}.`}
+          {meta.name}
+          {room.mode === "campeonato" && ` · ${room.champMatchesDone}/${room.championshipMatches} partidas`}
         </p>
         <button
           type="button"
@@ -1843,10 +1797,6 @@ function Lobby(props: {
           <Icon name="share" size={20} />
           Compartilhar sala
         </button>
-        <p className="mt-2 max-w-md text-sm font-semibold" style={{ color: "var(--page-dim)" }}>
-          Manda o link + código pro WhatsApp: quem abrir já cai com o código preenchido. Toque no código pra copiar
-          só ele.
-        </p>
       </div>
 
       <section className="comic-panel mt-6 min-w-0 p-3.5 min-[420px]:p-4" aria-label="Jogadores na sala">
@@ -2012,7 +1962,7 @@ function Lobby(props: {
         <p className="comic-panel mt-4 break-words p-3.5 text-center text-sm font-semibold min-[420px]:p-4">
           Modo {meta.name} · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"} · até {room.maxPlayers}{" "}
           jogadores · {room.turnMs / 1000}s por jogada
-          {room.turnMs === 7000 ? " (relâmpago)" : ""}. Esperando o dono da sala começar…
+          {room.turnMs === 7000 ? " (relâmpago)" : ""} · esperando começar…
         </p>
       )}
 
@@ -3701,7 +3651,7 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
   if (!myTurn) {
     if (!turnPlayer) return "…";
     if (room.trick.length === 0 && room.potCount > 0)
-      return `Empate acumulado! ${turnPlayer.name} abre a próxima — pote de ${room.potCount} cartas em jogo.`;
+      return `Empate! Pote de ${room.potCount} cartas.`;
     if (turnPlayer.isBot) return `${finalTrick ? "Última vaza: " : ""}${turnPlayer.name} jogando…`;
     return room.trick.length === 0
       ? `${turnPlayer.name} abre a vaza.`
@@ -3709,7 +3659,7 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
   }
   if (room.you.forcedCardId) return "Você comprou o naipe — jogue a carta destacada!";
   if (room.trick.length === 0 && room.potCount > 0)
-    return `Empate acumulado: abra com qualquer naipe — quem levar fica com o pote de ${room.potCount} cartas + a vaza.`;
+    return `Abra a vaza — pote de ${room.potCount} cartas.`;
   if (room.trick.length === 0) return "Abra a vaza: jogue qualquer carta.";
   if (room.ledSuit === null) return "Coringa na mesa! Sua carta define o naipe da vaza.";
   const suit = SUIT_NAME[room.ledSuit];
@@ -3725,7 +3675,7 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
         !room.passedIds.includes(x.id),
     ).length;
     if (owing > 0)
-      return `${finalTrick ? "Última vaza: " : ""}baralho acabou e você não tem ${suit}: passe a vez — a vaza continua até todos jogarem. Se ninguém mais tiver ${suit}, as cartas são suas${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
+      return `Sem ${suit} e sem baralho: passe a vez${room.you.playableIds.length > 0 ? " ou use o coringa" : ""}.`;
     return finalTrick
       ? `Última vaza: baralho acabou e você não tem ${suit}: recolha a vaza e some os pontos pra encerrar a partida${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`
       : `Baralho acabou e você não tem ${suit}: recolha a vaza, some os pontos e abra outra com outro naipe${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
@@ -4035,9 +3985,7 @@ function FinishedPanel(props: {
           <section aria-label="Revanche ou encerrar" className="mt-3">
             <h3 className="font-display break-words text-center text-[clamp(20px,6vw,24px)] uppercase leading-tight">Revanche ou encerrar?</h3>
             <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
-              {isHost
-                ? "Você criou a sala: escolha o modo da revanche."
-                : `${hostName === "você" ? "Você" : hostName} criou a sala e escolhe o modo da revanche.`}
+              {isHost ? "Modo da revanche:" : `Modo da revanche: ${hostName} escolhe.`}
             </p>
             <div className="mt-2">
               <ModeCards
@@ -4050,18 +3998,17 @@ function FinishedPanel(props: {
             </div>
             {isHost && duplasBlocked && (
               <p role="alert" className="mt-2 text-center text-sm font-black">
-                Duplas 2×2 precisa de exatamente 4 jogadores — agora são {room.players.length}. Escolha outro modo
-                pra revanche.
+                Duplas precisa de 4 jogadores (agora {room.players.length}).
               </p>
             )}
             {isHost && tooFew && (
               <p role="alert" className="mt-2 text-center text-sm font-black">
-                Só restou você na sala. Encerre e crie outra partida.
+                Só você na sala.
               </p>
             )}
             {!isHost && (
               <p role="status" className="mt-2 text-center text-sm font-black">
-                Aguardando {hostName} pedir a revanche…
+                Aguardando {hostName}…
               </p>
             )}
           </section>
@@ -4153,35 +4100,35 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
   const finalTrick = room.status === "playing" && !!room.zeroedById && room.mode !== "sobrevivencia";
 
   if (room.status === "finished") {
-    options.push("A partida acabou: quem criou a sala pode pedir a revanche (escolhendo o modo) — ou você pode encerrar e voltar ao início.");
+    options.push("Fim da partida: revanche ou encerrar.");
   } else if (room.you.spectating) {
-    options.push("Você está assistindo esta partida e entra jogando na próxima ou na revanche. Dá pra acompanhar o placar no cantinho da mesa ou na engrenagem de configurações.");
+    options.push("Assistindo — você joga na próxima.");
   } else if (!myTurn) {
     options.push(
       turnPlayer
-        ? `Agora é a vez de ${turnPlayer.name}${turnPlayer.isBot ? " (robô)" : ""}. Você joga quando o relógio circular aparecer sobre o seu nome.`
+        ? `Vez de ${turnPlayer.name}${turnPlayer.isBot ? " (robô)" : ""}.`
         : "Aguardando a próxima jogada.",
     );
     if (room.pendingCollectorId) {
       const passer = room.players.find((x) => x.id === room.pendingCollectorId);
       if (passer)
-        options.push(`${passer.id === room.you.playerId ? "Você passou" : `${passer.name} passou`} sem o naipe: se ninguém mais tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, ${passer.id === room.you.playerId ? "você recolhe" : `${passer.name} recolhe`} a vaza no fim; se alguém tiver, a maior carta leva.`);
+        options.push(`${passer.id === room.you.playerId ? "Você passou" : `${passer.name} passou`} sem o naipe.`);
     }
-    if (room.ledSuit) options.push(`O naipe da vaza é ${SUIT_NAME[room.ledSuit]} ${SUIT_GLYPH[room.ledSuit]} — já vá separando uma carta desse naipe (ou um coringa).`);
-    if (room.potCount > 0) options.push(`Tem pote acumulado de ${room.potCount} cartas: quem levar a vaza fica com tudo.`);
+    if (room.ledSuit) options.push(`Naipe da vaza: ${SUIT_NAME[room.ledSuit]} ${SUIT_GLYPH[room.ledSuit]}.`);
+    if (room.potCount > 0) options.push(`Pote: ${room.potCount} cartas.`);
   } else {
     if (room.you.forcedCardId) {
       const forced = room.you.hand.find((c) => c.id === room.you.forcedCardId);
-      options.push(`Você comprou até achar o naipe: jogue a carta destacada${forced ? ` (${cardName(forced)})` : ""} — ela é obrigatória.`);
+      options.push(`Jogue a carta destacada${forced ? ` (${cardName(forced)})` : ""}.`);
     } else if (room.trick.length === 0) {
       options.push(
         room.potCount > 0
-          ? `Você abre a vaza e pode trocar o naipe: quem levar fica com o pote de ${room.potCount} cartas + as cartas da vaza. Abrir forte ajuda a garantir.`
-          : "Você abre a vaza: qualquer carta vale e ela define o naipe que os outros são obrigados a seguir.",
+          ? `Você abre. Pote: ${room.potCount} cartas.`
+          : "Você abre: sua carta define o naipe.",
       );
       if (playableCards.length > 0) options.push(`Na sua mão: ${playableCards.map(cardName).join(", ")}.`);
     } else if (room.ledSuit === null) {
-      options.push("Um coringa abriu a vaza: a primeira carta com naipe define o naipe. O coringa continua sendo a carta mais forte da mesa.");
+      options.push("Coringa abriu: a próxima carta define o naipe.");
       if (playableCards.length > 0) options.push(`Você pode jogar: ${playableCards.map(cardName).join(", ")}.`);
     } else {
       const suit = SUIT_NAME[room.ledSuit];
@@ -4196,38 +4143,38 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
         ).length;
         options.push(
           owing > 0
-            ? `O baralho acabou e você não tem ${suit}: toque em Sem o naipe · passar a vez. A vaza continua até todos jogarem — se alguém depois tiver ${suit}, a maior carta fica com a vaza; se ninguém mais tiver, as cartas da mesa${room.potCount > 0 ? " e do pote" : ""} vão pros seus pontos e você abre outra.`
-            : `O baralho acabou e você não tem ${suit} e é o último a jogar: toque em Recolher vaza para somar as cartas da mesa${room.potCount > 0 ? " e do pote" : ""} e abrir outra vaza com outro naipe.`,
+            ? `Sem ${suit} e sem baralho: passe a vez.`
+            : `Sem ${suit}: recolha a vaza.`,
         );
       }
       if (room.you.canDraw) {
-        options.push(`Você não tem ${suit} na mão: toque em Comprar até achar (ou no baralho) — você compra até vir ${suit} e é obrigado a jogar essa carta. As outras compradas ficam na sua mão.`);
+        options.push(`Sem ${suit}: compre até achar e jogue essa carta.`);
       }
       const suitCards = playableCards.filter((c) => c.suit === room.ledSuit);
       if (suitCards.length > 0) {
-        options.push(`Você tem ${suit}: pode jogar ${suitCards.map(cardName).join(", ")}. A maior carta do naipe leva a vaza — empatar na maior manda tudo pro pote.`);
+        options.push(`Jogue ${suit}: ${suitCards.map(cardName).join(", ")}.`);
       }
       if (jokerPlayable) {
-        options.push("Seu coringa é opcional e o mais forte da vaza: gaste agora para garantir a mesa ou guarde para um pote maior.");
+        options.push("Coringa: opcional, vence tudo.");
       }
       if (room.mode === "duplas") {
         const partner = room.players.find((p) => p.id !== room.you.playerId && p.team !== null && p.team === room.players.find((x) => x.id === room.you.playerId)?.team);
         const partnerPlay = partner ? room.trick.find((t) => t.playerId === partner.id) : undefined;
         const topRank = Math.max(0, ...room.trick.filter((t) => t.card.suit === room.ledSuit || t.card.suit === null).map((t) => t.card.rank));
         if (partner && partnerPlay && partnerPlay.card.rank >= topRank) {
-          options.push(`Seu parceiro ${partner.name} já está ganhando a vaza: jogue sua menor carta do naipe e guarde as fortes.`);
+          options.push(`${partner.name} já ganha: jogue a menor.`);
         } else if (partner) {
-          options.push(`Duplas: os pontos são da dupla. Se um adversário está ganhando e você pode tomar, tome com a menor carta que vence.`);
+          options.push("Pontos são da dupla.");
         }
       }
-      if (room.potCount > 0) options.push(`Pote acumulado: ${room.potCount} cartas em jogo além desta vaza — vale caprichar.`);
+      if (room.potCount > 0) options.push(`Pote: ${room.potCount} cartas.`);
     }
-    if (finalTrick) options.push("Esta é a última vaza: alguém zerou a mão. Depois que ela resolver, a partida encerra e as cartas restantes nas mãos viram 1 ponto cada pro dono.");
-    options.push(`Você tem até ${room.turnMs / 1000} segundos por jogada — se o tempo estourar, a jogada é automática. Arraste a carta até a mesa ou toque nela para jogar.`);
+    if (finalTrick) options.push("Última vaza.");
+    options.push(`${room.turnMs / 1000}s por jogada.`);
   }
 
   return (
-    <Modal title="O que dá pra fazer agora" onClose={props.onClose}>
+    <Modal title="Ajuda" onClose={props.onClose}>
       <p
         role="status"
         className="font-display rounded-2xl px-4 py-3 text-center text-base leading-snug"
@@ -4249,7 +4196,7 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
           className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3 text-sm uppercase leading-tight min-[420px]:px-4 min-[420px]:text-base"
           style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
         >
-          Regras completas
+          Regras
         </button>
         <button
           type="button"
@@ -4257,7 +4204,7 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
           className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3 text-sm uppercase leading-tight min-[420px]:px-4 min-[420px]:text-base"
           style={{ background: "#ffffff", color: "#141414" }}
         >
-          Acessibilidade
+          Configurações
         </button>
       </div>
     </Modal>
@@ -4271,7 +4218,6 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
 
 function ToggleRow(props: {
   label: string;
-  desc: string;
   value: boolean;
   onChange: (v: boolean) => void;
 }) {
@@ -4286,7 +4232,6 @@ function ToggleRow(props: {
     >
       <span className="min-w-0 flex-1">
         <span className="font-display block text-base">{props.label}</span>
-        <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>{props.desc}</span>
       </span>
       <span
         aria-hidden
@@ -4307,6 +4252,44 @@ function ToggleRow(props: {
   );
 }
 
+type FsElement = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+type FsDocument = Document & {
+  webkitExitFullscreen?: () => Promise<void> | void;
+  webkitFullscreenElement?: Element | null;
+};
+
+/** Tela cheia liga/desliga (celular, PC e TV); só o rótulo, sem explicação. */
+function FullscreenRow() {
+  const isOn = () =>
+    typeof document !== "undefined" &&
+    !!(document.fullscreenElement || (document as FsDocument).webkitFullscreenElement);
+  const [on, setOn] = useState(isOn);
+  useEffect(() => {
+    const sync = () => setOn(isOn());
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("webkitfullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("webkitfullscreenchange", sync);
+    };
+  }, []);
+  const toggle = async (v: boolean) => {
+    try {
+      if (v) {
+        const el = document.documentElement as FsElement;
+        await (el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen?.());
+      } else {
+        const doc = document as FsDocument;
+        await (doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.());
+      }
+    } catch {
+      /* aparelho/navegador sem tela cheia: fica como está */
+    }
+    setOn(isOn());
+  };
+  return <ToggleRow label="Tela cheia" value={on} onChange={toggle} />;
+}
+
 function FontScalePicker(props: { value: FontScale; onChange: (v: FontScale) => void }) {
   const options: { id: FontScale; label: string }[] = [
     { id: "normal", label: "Normal" },
@@ -4321,9 +4304,6 @@ function FontScalePicker(props: { value: FontScale; onChange: (v: FontScale) => 
       aria-label="Tamanho da fonte do jogo"
     >
       <span className="font-display block text-base">Tamanho da fonte</span>
-      <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>
-        Só as letras aumentam — as cartas e a mesa ficam do mesmo tamanho.
-      </span>
       <div className="mt-3 grid grid-cols-[repeat(3,minmax(0,1fr))] gap-2">
         {options.map((opt, i) => {
           const selected = props.value === opt.id;
@@ -4358,10 +4338,10 @@ function FontScalePicker(props: { value: FontScale; onChange: (v: FontScale) => 
 function VolumeSliders({ soundOn }: { soundOn: boolean }) {
   const [volumes, setVolumes] = useState(getVolumes);
   const lastPreview = useRef(0);
-  const rows: { id: VolumeCategory; label: string; desc: string }[] = [
-    { id: "botoes", label: "Botões", desc: "Cliques dos menus e voltar." },
-    { id: "interface", label: "Interface", desc: "Avisos de vez, entrar e sair da sala, selecionar carta." },
-    { id: "efeitos", label: "Efeitos do jogo", desc: "Cartas, compras, vazas, pote e vitória." },
+  const rows: { id: VolumeCategory; label: string }[] = [
+    { id: "botoes", label: "Botões" },
+    { id: "interface", label: "Interface" },
+    { id: "efeitos", label: "Efeitos do jogo" },
   ];
   const change = (cat: VolumeCategory, pct: number) => {
     const v = pct / 100;
@@ -4381,11 +4361,6 @@ function VolumeSliders({ soundOn }: { soundOn: boolean }) {
       aria-label="Volumes do jogo"
     >
       <span className="font-display block text-base">Volumes</span>
-      <span className="mt-0.5 block text-sm font-medium" style={{ color: "var(--muted)" }}>
-        {soundOn
-          ? "Arraste pra ajustar — vale na hora e fica salvo neste aparelho."
-          : "Os sons estão desligados; os volumes ficam salvos pra quando ligar."}
-      </span>
       <div className="mt-2 space-y-3">
         {rows.map((r) => {
           const pct = Math.round(volumes[r.id] * 100);
@@ -4399,9 +4374,6 @@ function VolumeSliders({ soundOn }: { soundOn: boolean }) {
                   {pct}%
                 </span>
               </div>
-              <span className="block text-xs font-medium" style={{ color: "var(--muted)" }}>
-                {r.desc}
-              </span>
               <input
                 id={`vol-${r.id}`}
                 type="range"
@@ -4432,22 +4404,18 @@ function A11yModal(props: {
   onClose: () => void;
 }) {
   return (
-    <Modal title="Acessibilidade" onClose={props.onClose}>
-      <p className="mb-3 text-sm font-medium" style={{ color: "var(--muted)" }}>
-        Ajustes guardados neste aparelho, valem em todos os estilos — inclusive no Nanquim.
-      </p>
+    <Modal title="Configurações" onClose={props.onClose}>
       <div className="space-y-2.5">
+        <FullscreenRow />
         <VolumeSliders soundOn={props.soundOn} />
         <FontScalePicker value={props.fontScale} onChange={props.onFontScale} />
         <ToggleRow
           label="Contraste reforçado"
-          desc="Todas as letras em negrito máximo com contorno, preto ou branco puro, sem texto apagado."
           value={props.contrastHigh}
           onChange={props.onContrast}
         />
         <ToggleRow
           label="Modo noturno (leitura)"
-          desc="A interface perde um pouco da cor e fica meio amarelada, com brilho suave — como o modo leitura do celular. As cartas continuam com a cor normal."
           value={props.nightMode}
           onChange={props.onNightMode}
         />
@@ -4475,13 +4443,7 @@ function SettingsModal(props: {
   onLeave: () => void;
   onClose: () => void;
 }) {
-  const row = (
-    label: string,
-    desc: string,
-    icon: React.ReactNode,
-    onClick: () => void,
-    danger = false,
-  ) => (
+  const row = (label: string, icon: React.ReactNode, onClick: () => void, danger = false) => (
     <button
       type="button"
       aria-label={label}
@@ -4496,25 +4458,17 @@ function SettingsModal(props: {
       <span aria-hidden className="flex h-10 w-10 shrink-0 items-center justify-center">
         {icon}
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="font-display block text-base leading-tight">{label}</span>
-        <span
-          className="mt-0.5 block text-sm font-medium leading-snug"
-          style={{ color: danger ? "rgba(255,255,255,0.9)" : "var(--muted)" }}
-        >
-          {desc}
-        </span>
-      </span>
+      <span className="font-display min-w-0 flex-1 text-base leading-tight">{label}</span>
     </button>
   );
   return (
     <Modal title="Configurações" onClose={props.onClose}>
       <div className="space-y-2.5">
-        {row("Placar e histórico", "Pontos de todo mundo e o que já aconteceu na mesa.", <TrophyArt size={34} />, props.onScore)}
-        {row("Estilo do jogo", "Pop ou Nanquim — cartas, logo e mesa trocam junto.", <Icon name="layers" size={24} />, props.onThemes)}
+        {row("Placar e histórico", <TrophyArt size={34} />, props.onScore)}
+        {row("Estilo do jogo", <Icon name="layers" size={24} />, props.onThemes)}
+        <FullscreenRow />
         <ToggleRow
           label="Sons do jogo"
-          desc="Cartas, vazas, moeda e cliques dos menus."
           value={props.soundOn}
           onChange={() => props.onToggleSound()}
         />
@@ -4522,36 +4476,18 @@ function SettingsModal(props: {
         <FontScalePicker value={props.fontScale} onChange={props.onFontScale} />
         <ToggleRow
           label="Contraste reforçado"
-          desc="Todas as letras em negrito máximo com contorno, preto ou branco puro, sem texto apagado."
           value={props.contrastHigh}
           onChange={props.onContrast}
         />
         <ToggleRow
           label="Modo noturno (leitura)"
-          desc="A interface perde um pouco da cor e fica meio amarelada, com brilho suave — como o modo leitura do celular. As cartas continuam com a cor normal."
           value={props.nightMode}
           onChange={props.onNightMode}
         />
-        {row("Ajuda e regras", "O que dá pra fazer agora, com a sua mão e a vaza atual.", <Icon name="help" size={24} />, props.onHelp)}
-        {row(
-          "Compartilhar sala",
-          `Manda o link + código ${props.room.code} pros amigos entrarem.`,
-          <Icon name="share" size={24} />,
-          props.onShare,
-        )}
+        {row("Ajuda e regras", <Icon name="help" size={24} />, props.onHelp)}
+        {row(`Compartilhar sala · ${props.room.code}`, <Icon name="share" size={24} />, props.onShare)}
         {row(
           props.room.status === "playing" ? "Sair da partida" : "Encerrar e sair",
-          (() => {
-            const otherHumans = props.room.players.filter(
-              (p) => !p.isBot && p.id !== props.room.you.playerId,
-            ).length;
-            if (otherHumans === 0)
-              return "Você é o único jogador real: ao sair, a sala encerra na hora e é apagada.";
-            if (props.room.you.spectating) return "Para de assistir; a partida continua com os demais.";
-            return props.room.status === "playing"
-              ? "Um robô assume o seu lugar e a partida continua pros demais jogadores."
-              : "Você sai e a sala continua pros demais jogadores.";
-          })(),
           <Icon name="x" size={24} />,
           props.onLeave,
           true,
@@ -4575,13 +4511,7 @@ function ConfirmLeaveModal(props: {
   return (
     <Modal title={props.spectating ? "Parar de assistir?" : "Sair da partida?"} onClose={props.onCancel} centered>
       <p className="mb-4 text-base font-semibold leading-snug">
-        {props.spectating
-          ? solo
-            ? "Você é o único jogador real aqui: ao sair, a sala é encerrada e apagada na hora."
-            : "A partida continua com os demais jogadores."
-          : solo
-            ? "Você está jogando só com robôs: ao sair, a partida encerra na hora e a sala é apagada."
-            : `Tem jogador real na mesa: a partida continua pros demais e um robô assume o seu lugar.${props.isHost ? " O comando da sala passa pra outro jogador." : ""} A sala só fecha quando todos os jogadores saírem.`}
+        {solo ? "A sala será apagada." : "Um robô assume o seu lugar."}
       </p>
       <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
         <button
@@ -4611,41 +4541,46 @@ function ConfirmLeaveModal(props: {
 }
 
 function RulesModal({ onClose }: { onClose: () => void }) {
-  const rules: [string, string][] = [
-    ["Suas cartas", "Sua mão fica organizada sozinha em leque meio circular — mesmo com muitas cartas —, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. O valor da carta em foco aparece bem grande em cima dela; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a moeda dourada com contorno preto no nome e tinge a mesa com a cor dele."],
-    ["A mesa", "De 2 a 6 jogadores, com 2, 3 ou 4 baralhos completos misturados (cada baralho tem 52 cartas + 2 coringas). Todo mundo começa com 3 cartas."],
-    ["A vaza", "Quem abre a rodada joga qualquer carta e define o naipe. Os outros são obrigados a jogar carta do mesmo naipe. A maior carta do naipe vence a vaza e leva todas as cartas jogadas. Quem venceu abre a próxima rodada."],
-    ["Pontuação", "Não conta o número de vazas vencidas, e sim os pontos: cada carta vale 1 ponto. Ganhou uma vaza de 4 cartas? Soma 4 pontos. Levar o pote acumulado de um empate soma todas as cartas dele também. Recolher a vaza vale 1 ponto por carta, e as cartas que sobrarem nas mãos no fim também viram 1 ponto cada pro dono. Vence quem somar mais pontos."],
-    ["Comprar", "Depois de cada vaza — inclusive uma empatada — cada jogador compra 1 carta, enquanto houver baralho. Só não há compra depois da última vaza (veja “Zerou a mão, acabou”)."],
-    ["Sem o naipe?", "Toque em Comprar até achar: você compra de uma vez até vir uma carta do naipe — e ao achá-la, é obrigado a jogá-la. As outras cartas compradas ficam na sua mão."],
-    ["O coringa", "É a carta mais forte da vaza e a única opcional: pode ser jogado em qualquer naipe. Tem o naipe na mão? Pode jogar o coringa no lugar. Não tem? Pode gastar o coringa em vez de comprar. Se quem abre jogar um coringa, a próxima carta com naipe define o naipe da vaza."],
-    ["Empate na maior carta", "Com vários baralhos, a maior carta da vaza pode ser jogada duas ou mais vezes (inclusive dois coringas). Nesse caso ninguém leva a vaza: as cartas ficam acumuladas no pote da mesa e o jogo continua. Quem jogou a maior carta primeiro abre a rodada seguinte, podendo jogar carta de outro naipe. Quem vencer essa rodada fica com todas as cartas — as da vaza empatada que acumulou e as da nova rodada. Se empatar de novo, acumula outra vez, sem limite, até alguém fazer. O pote aparece na mesa com a quantidade de cartas em jogo. Se o empate acontecer justamente na última vaza, não há rodada seguinte: a vaza e o pote ficam com quem jogou a maior carta primeiro."],
-    ["Fim do baralho", "Se todas as cartas do baralho forem compradas e, na sua vez, você não tiver o naipe da vaza, você passa a vez — a rodada continua até todos jogarem. Se outro jogador tiver o naipe, a maior carta jogada fica com a vaza, como sempre. Só se ninguém mais na mesa tiver o naipe é que as cartas da vaza — e o pote acumulado de empates, se houver — vão pros pontos de quem passou primeiro, que abre outra vaza com uma carta de outro naipe. Sendo o último a jogar, você recolhe na hora. Vale também quando o baralho acaba no meio da sua compra sem vir o naipe. Se tiver coringa, pode gastar o coringa em vez de passar. Se alguém já zerou a mão nesta vaza, a recolhida resolve a última vaza e encerra a partida, sem abrir outra."],
-    ["Zerou a mão, acabou", "Assim que o primeiro jogador jogar a última carta da mão, aquela vira a última vaza da partida: quem ainda deve carta nela joga normalmente (comprando até o naipe, gastando coringa ou recolhendo, se for o caso), a vaza é resolvida e o pote acumulado vai pra quem vencer essa última vaza. Depois disso a partida encerra na hora — ninguém compra a carta pós-vaza nem abre outra rodada. As cartas que sobrarem nas mãos dos outros viram 1 ponto cada pro dono, e cartas ainda no baralho não valem pontos. A tela final mostra o vencedor e o placar, e pergunta: revanche ou encerrar. Na revanche, quem criou a sala escolhe o modo da próxima partida."],
-    ["Relógio da jogada", "Cada jogada tem no máximo 15 segundos (7 no modo relâmpago, escolhido ao criar a sala). A barrinha em volta do nome de quem está jogando vai diminuindo conforme o tempo passa e fica vermelha quando faltam menos de 5 segundos (menos de 3 no relâmpago). Você pode jogar, comprar ou recolher a qualquer momento da sua vez — o relógio é só o limite. Se o tempo estourar, a jogada é automática: quem tem o naipe joga a maior carta do naipe; quem não tem compra automaticamente até vir o naipe e joga; sem baralho e sem o naipe, passa a vaza — e só recolhe no fim se ninguém depois tiver o naipe. Na última vaza vale o mesmo: o relógio e os robôs jogam a carta devida e a partida encerra — nada continua depois do fim."],
-    ["Entrar no meio", "Amigo que entrar com o código durante a partida assiste como espectador e entra jogando na próxima partida ou revanche."],
-    ["Vitória", "Zerar a mão encerra a partida, mas não garante a coroa: depois da última vaza resolvida e das mãos restantes contadas, quem tiver mais pontos é o Rei do Monte. Empate nos pontos divide a coroa."],
-    ["Modo Duplas 2×2", "Exatamente 4 jogadores, parceiros frente a frente (lugares 1 e 3 contra 2 e 4, duplas A e B). As regras da vaza são as mesmas, mas a moeda de líder é da dupla com mais pontos somados dos dois parceiros. Vale segurar a carta forte quando seu parceiro já está ganhando a vaza!"],
-    ["Modo Sem coringa", "Os baralhos são montados sem os coringas: não há carta opcional nem fuga — sem o naipe, compra até achar (ou passa a vaza, se o baralho acabou — recolhendo só se ninguém depois tiver o naipe)."],
-    ["Modo Coringa Maluco", "O coringa continua o mais forte e opcional, mas cada coringa levado numa vaza, no pote acumulado ou numa recolhida vale 2 pontos em vez de 1. Coringa que sobrar na mão no fim vale 1 ponto, como qualquer carta restante; no baralho, não vale nada."],
-    ["Modo Partida curta", "1 baralho só (52 cartas + 2 coringas) e mão inicial de 5 cartas pra todo mundo. O resto é igual: quem zerar a mão encerra depois da última vaza."],
-    ["Modo Sobrevivência", "Aqui zerar a mão NÃO encerra a partida: enquanto houver baralho, a compra pós-vaza refaz sua mão. Quando o baralho acaba e você fica sem cartas, está fora e só assiste. Vence quem ficar por último com cartas na mão — o pote pendente fica com o sobrevivente. Se todos zerarem juntos na mesma vaza, a coroa é decidida nos pontos do monte."],
-    ["Modo Campeonato da sala", "5 partidas seguidas na mesma sala, regras clássicas, com os pontos de cada partida acumulando numa tabela (vitórias também contam). Quem tiver mais pontos acumulados depois da 5ª partida é o campeão da sala; se o criador da sala escolher Campeonato de novo na revanche, começa um campeonato novo, com a tabela zerada (ele também pode trocar o modo da revanche). O dono pode zerar a tabela no lobby."],
-    ["Convidar e reconectar", "No lobby (e tocando no código da sala na mesa) o botão Compartilhar sala manda link + código — pelo WhatsApp, por exemplo. Quem abre o link já cai na tela inicial com o código preenchido. Se a internet cair ou a aba fechar, reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão, e um aviso discreto mostra enquanto reconecta."],
-    ["Sair da sala", "Jogando só com robôs, sair encerra a partida na hora e a sala é apagada — nada fica guardado à toa. Com jogadores reais na mesa, a partida continua pros demais mesmo se quem criou a sala sair ou cair: o lugar de quem saiu vira robô, o comando da sala passa pra outro jogador, e a sala só fecha e é apagada quando todos os jogadores reais saírem. Vale no lobby, no meio da partida e na tela de revanche. Sala abandonada sem ninguém voltar também é apagada sozinha depois de um dia."],
-    ["Estilo, ajuda e acessibilidade", "São dois estilos visuais — Pop (quadrinhos) e Nanquim (gravura em tinta e papel) — e as cartas, o verso, a logo e a taça trocam junto com o estilo. Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na partida, tudo de configuração fica reunido na engrenagem no topo da mesa: placar e histórico, estilo, som, tamanho da fonte (normal, grande ou muito grande — só as letras crescem, as cartas não), contraste reforçado com todas as letras em negrito máximo com contorno, modo noturno de leitura (a interface fica meio amarelada e suave, como no celular, e as cartas continuam com a cor normal), ajuda do que dá pra fazer agora, compartilhar a sala e sair. Os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
-    ["Teclado e controle", "Nos menus principais (início, lobby, fim de partida e janelas), as setas do teclado e o D-pad/analógico do controle movem um foco bem visível; Enter ou o botão A confirma, Esc ou o botão B volta."],
+  const rules: string[] = [
+    "Siga o naipe. A maior carta leva a vaza.",
+    "Cada carta vale 1 ponto. Quem somar mais, vence.",
+    "Sem o naipe? Compre até achar — e jogue essa carta.",
+    "Coringa: opcional e vence qualquer carta.",
+    "Empate na maior carta: tudo acumula no pote.",
+    "Depois de cada vaza, todos compram 1 carta.",
+    "Zerou a mão? Última vaza e a partida acaba.",
+    "Sem baralho e sem o naipe: passe a vez.",
+    "15s por jogada (7s no relâmpago). Estourou, joga automático.",
+  ];
+  const modes: [string, string][] = [
+    ["Duplas 2×2", "parceiros frente a frente, pontos da dupla."],
+    ["Sem coringa", "sem coringas no baralho."],
+    ["Coringa Maluco", "coringa levado vale 2 pontos."],
+    ["Partida curta", "1 baralho, mão de 5."],
+    ["Sobrevivência", "zerar elimina; último com cartas vence."],
+    ["Campeonato", "5 partidas, pontos acumulam."],
   ];
   return (
     <Modal title="Como jogar" onClose={onClose}>
-      <div className="space-y-2.5">
-        {rules.map(([title, body]) => (
-          <section key={title} className="rounded-2xl p-3.5" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
-            <h3 className="font-display">{title}</h3>
-            <p className="mt-1 text-sm font-medium leading-relaxed" style={{ color: "var(--ink-soft)" }}>{body}</p>
-          </section>
+      <ul className="space-y-1.5">
+        {rules.map((line) => (
+          <li
+            key={line}
+            className="rounded-2xl px-3.5 py-2.5 text-[15px] font-bold leading-snug"
+            style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
+          >
+            {line}
+          </li>
         ))}
-      </div>
+      </ul>
+      <h3 className="font-display mt-4 text-base uppercase tracking-wide">Modos</h3>
+      <ul className="mt-1.5 space-y-1 text-[15px] font-semibold leading-snug">
+        {modes.map(([name, line]) => (
+          <li key={name}>
+            <span className="font-black">{name}:</span> {line}
+          </li>
+        ))}
+      </ul>
     </Modal>
   );
 }
@@ -4696,11 +4631,6 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
                 </li>
               ))}
           </ol>
-          {room.status === "playing" && (
-            <p className="mt-1 text-xs font-semibold" style={{ color: "var(--muted)" }}>
-              A partida atual entra na tabela quando fechar.
-            </p>
-          )}
         </section>
       )}
       {room.mode === "sobrevivencia" && room.status === "playing" && (
