@@ -1114,14 +1114,16 @@ function ModeArt({ mode }: { mode: GameMode }) {
         </div>
       );
     case "sobrevivencia":
+      // Mesmo tamanho das outras cartas e sem descer: o desenho não
+      // pode invadir o texto "Sobreviver" embaixo dele.
       return (
         <div aria-hidden className="flex items-end justify-center">
-          <div style={{ transform: "rotate(-12deg) translateY(4px)", opacity: 0.55, marginRight: -10 }}>
+          <div style={{ transform: "rotate(-12deg)", opacity: 0.55, marginRight: -10 }}>
             <SizedCard width={30}>
               <CardBack />
             </SizedCard>
           </div>
-          {card("hearts", 14, 38)}
+          {card("hearts", 14)}
         </div>
       );
     case "campeonato":
@@ -1178,12 +1180,12 @@ function ModeCards(props: {
                   opacity: props.disabled && !selected ? 0.55 : 1,
                 }}
               >
-                <span className="flex h-[38px] items-center justify-center">
+                <span className="flex h-[44px] items-center justify-center">
                   <span style={{ transform: "scale(0.78)" }}>
                     <ModeArt mode={m.id} />
                   </span>
                 </span>
-                <span className="font-display mt-0.5 flex min-h-[22px] items-start justify-center break-words text-[10px] leading-tight min-[420px]:text-[11px]">
+                <span className="font-display mt-1.5 flex min-h-[22px] items-start justify-center break-words text-[10px] leading-tight min-[420px]:text-[11px]">
                   {m.short}
                 </span>
                 {selected && (
@@ -1233,10 +1235,10 @@ function ModeCards(props: {
                 opacity: props.disabled && !selected ? 0.55 : 1,
               }}
             >
-              <span className="flex min-h-[42px] items-center justify-center lg:justify-start">
+              <span className="flex min-h-[50px] items-center justify-center lg:justify-start">
                 <ModeArt mode={m.id} />
               </span>
-              <span className="font-display mt-1 block break-words text-[11px] leading-tight min-[560px]:text-[13px] lg:text-[15px]">
+              <span className="font-display mt-1.5 block break-words text-[11px] leading-tight min-[560px]:text-[13px] lg:text-[15px]">
                 <span className="lg:hidden">{m.short}</span>
                 <span className="hidden lg:inline">{m.name}</span>
               </span>
@@ -2232,7 +2234,7 @@ function Table(props: {
       };
     });
     // Cartas do pote acumulado voam junto, como versos saindo da pilha do pote.
-    const extra = Math.max(0, lt.potCards - lt.plays.length);
+    const extra = Math.max(0, (lt.potCardCount ?? lt.potCards) - lt.plays.length);
     for (let i = 0; i < Math.min(extra, 8); i++) {
       cards.push({
         key: `pot-${i}`,
@@ -2248,7 +2250,19 @@ function Table(props: {
     }
     setTrickFly({
       cards,
-      label: lt.winnerId ? { x: to.x, y: to.y - 6, text: `+${lt.potCards} pts` } : null,
+      label: lt.winnerId
+        ? {
+            x: to.x,
+            y: to.y - 6,
+            text: lt.collected
+              ? lt.toHandCount > 0 && lt.potCards > 0
+                ? `+${lt.potCards} pts · ${lt.toHandCount} pra mão`
+                : lt.toHandCount > 0
+                  ? `${lt.toHandCount} pra mão`
+                  : `+${lt.potCards} pts`
+              : `+${lt.potCards} pts`,
+          }
+        : null,
       winnerId: lt.winnerId,
     });
     setFlyActive(false);
@@ -2596,7 +2610,7 @@ function Table(props: {
         {room.status === "playing" && pendingCollector && !finalTrick && !bigPot && !dragState.active && (
           <span
             role="status"
-            aria-label={`${pendingCollector.id === room.you.playerId ? "Você passou" : `${pendingCollector.name} passou`} sem o naipe e o baralho acabou. A vaza continua: se ninguém mais tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, ${pendingCollector.id === room.you.playerId ? "você recolhe" : `${pendingCollector.name} recolhe`} as cartas.`}
+            aria-label={`${pendingCollector.id === room.you.playerId ? "Você passou" : `${pendingCollector.name} passou`} sem o naipe e o baralho acabou. A vaza continua: se ninguém mais tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, ${pendingCollector.id === room.you.playerId ? "você recolhe" : `${pendingCollector.name} recolhe`} as cartas pra mão (2ª recolhida vira ponto).`}
             className="font-display absolute left-1/2 top-2.5 z-20 max-w-[92%] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] uppercase tracking-wide sm:text-sm"
             style={{
               background: "#ffffff",
@@ -2817,7 +2831,9 @@ function Table(props: {
             aria-label={
               room.lastTrick.tied
                 ? `Vaza anterior empatou na maior carta: pote acumulado com ${room.lastTrick.potCards} cartas em jogo`
-                : `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} ganhou e somou ${room.lastTrick.potCards} pontos`
+                : room.lastTrick.collected
+                  ? `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você recolheu" : `${lastTrickWinnerAny?.name} recolheu`}${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : ""}${room.lastTrick.potCards > 0 ? ` e somou ${room.lastTrick.potCards} pontos` : ""}`
+                  : `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} ganhou e somou ${room.lastTrick.potCards} pontos`
             }
             className="absolute bottom-2 right-2 z-10 inline-flex max-w-[62%] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-bold leading-tight"
             style={{ background: "rgba(255,255,255,0.92)", color: "#141414", border: "2px solid var(--ink-line)" }}
@@ -2826,7 +2842,9 @@ function Table(props: {
             <span className="truncate">
               {room.lastTrick.tied
                 ? `Última vaza: empate — pote de ${room.lastTrick.potCards} cartas`
-                : `Última vaza: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} +${room.lastTrick.potCards} pts`}
+                : room.lastTrick.collected
+                  ? `Última vaza: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} recolheu${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : ""}${room.lastTrick.potCards > 0 ? ` +${room.lastTrick.potCards} pts` : ""}`
+                  : `Última vaza: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} +${room.lastTrick.potCards} pts`}
             </span>
           </span>
         )}
@@ -2870,8 +2888,8 @@ function Table(props: {
             onClick={props.onCollect}
             aria-label={
               owingAfterMe > 0
-                ? `Passar a vez sem o naipe: a vaza continua até todos jogarem. Se alguém depois tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, a maior carta fica com a vaza; se ninguém mais tiver, você recolhe as cartas${potCount > 0 ? " e o pote acumulado" : ""}.`
-                : `Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`
+                ? `Passar a vez sem o naipe: a vaza continua até todos jogarem. Se alguém depois tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, a maior carta fica com a vaza; se ninguém mais tiver, você recolhe as cartas${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão — carta já recolhida antes vira ponto.`
+                : `Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão — carta já recolhida antes vira ponto${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`
             }
             className="comic-btn font-display min-h-[54px] min-w-[170px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide min-[420px]:text-lg"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
@@ -2879,10 +2897,7 @@ function Table(props: {
             {owingAfterMe > 0 ? (
               <>Sem o naipe · passar a vez</>
             ) : (
-              <>
-                Recolher vaza · +
-                {room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pts
-              </>
+              <>Recolher vaza pra mão</>
             )}
           </button>
         )}
@@ -3413,7 +3428,7 @@ function Hand(props: {
               data-hand-card={card.id}
               tabIndex={playable ? 0 : -1}
               aria-disabled={!playable}
-              aria-label={playable ? `Jogar ${cardName(card)}${forced ? " (obrigatória)" : ""}. Toque ou arraste até a mesa.` : cardName(card)}
+              aria-label={playable ? `Jogar ${cardName(card)}${forced ? " (obrigatória)" : ""}${card.collectedOnce ? " (já recolhida uma vez: recolher de novo vira ponto)" : ""}. Toque ou arraste até a mesa.` : `${cardName(card)}${card.collectedOnce ? " (já recolhida uma vez)" : ""}`}
               onFocus={() => {
                 // Teclado/controle selecionando; toque/clique já tem gesto.
                 if (i !== focus && !gesture.current) sfx.select();
@@ -3677,8 +3692,8 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
     if (owing > 0)
       return `Sem ${suit} e sem baralho: passe a vez${room.you.playableIds.length > 0 ? " ou use o coringa" : ""}.`;
     return finalTrick
-      ? `Última vaza: baralho acabou e você não tem ${suit}: recolha a vaza e some os pontos pra encerrar a partida${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`
-      : `Baralho acabou e você não tem ${suit}: recolha a vaza, some os pontos e abra outra com outro naipe${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
+      ? `Última vaza: baralho acabou e você não tem ${suit}: recolha a vaza pra encerrar a partida${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`
+      : `Baralho acabou e você não tem ${suit}: recolha a vaza pra mão e abra outra${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
   }
   return `${finalTrick ? "Última vaza — jogue" : "Jogue"} ${suit} ${SUIT_GLYPH[room.ledSuit]} — ou um coringa, se quiser.`;
 }
@@ -4054,6 +4069,10 @@ function FinishedPanel(props: {
 /* ---------------- Modais ---------------- */
 
 function Modal(props: { title: string; onClose: () => void; centered?: boolean; children: React.ReactNode }) {
+  // Altura SEMPRE em % do overlay fixo (que acompanha a tela real),
+  // nunca em dvh/vh: em tela cheia no celular o dvh não bate com a
+  // altura visível, o painel passava da tela e as opções não rolavam.
+  // Título fixo no topo; só o corpo rola (dedo, roda e controle).
   return (
     <div
       className={
@@ -4061,25 +4080,30 @@ function Modal(props: { title: string; onClose: () => void; centered?: boolean; 
           ? "fixed inset-0 z-40 flex items-center justify-center p-4 min-[420px]:p-6"
           : "fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-6"
       }
-      style={{ background: "rgba(10,10,10,0.55)" }}
+      style={{ background: "rgba(10,10,10,0.55)", height: "100%" }}
       role="dialog"
       aria-label={props.title}
     >
       <div
         className={
           props.centered
-            ? "comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-md overflow-y-auto p-4 min-[420px]:p-5"
-            : "comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-y-auto rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]"
+            ? "comic-panel anim-pop-in flex max-h-full w-full min-w-0 max-w-md flex-col p-4 min-[420px]:p-5"
+            : "comic-panel anim-pop-in flex max-h-full w-full min-w-0 max-w-2xl flex-col rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]"
         }
         style={{ maxWidth: props.centered ? 448 : 672 }}
       >
-        <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+        <div className="mb-3 flex min-w-0 shrink-0 items-center justify-between gap-2">
           <h2 className="font-display min-w-0 break-words text-xl uppercase leading-tight min-[420px]:text-2xl">{props.title}</h2>
           <IconBtn label="Fechar" sfx="back" onClick={props.onClose}>
             <Icon name="x" />
           </IconBtn>
         </div>
-        {props.children}
+        <div
+          className="modal-scroll min-h-0 flex-1 overflow-y-auto"
+          style={{ overscrollBehavior: "contain", touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}
+        >
+          {props.children}
+        </div>
       </div>
     </div>
   );
@@ -4144,7 +4168,7 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
         options.push(
           owing > 0
             ? `Sem ${suit} e sem baralho: passe a vez.`
-            : `Sem ${suit}: recolha a vaza.`,
+            : `Sem ${suit}: recolha a vaza pra mão (2ª recolhida vira ponto).`,
         );
       }
       if (room.you.canDraw) {
@@ -4549,7 +4573,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     "Empate na maior carta: tudo acumula no pote.",
     "Depois de cada vaza, todos compram 1 carta.",
     "Zerou a mão? Última vaza e a partida acaba.",
-    "Sem baralho e sem o naipe: passe a vez.",
+    "Sem baralho/sem naipe: passe. Recolhida 1ª vez vai pra mão (pontinho dourado); 2ª vira ponto.",
     "15s por jogada (7s no relâmpago). Estourou, joga automático.",
   ];
   const modes: [string, string][] = [
@@ -4686,7 +4710,9 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
                   ? `Última vaza (${room.lastTrick.number}) — empate na maior carta; ela (${room.endSummary.finalTrickPoints})${room.endSummary.potPoints > 0 ? ` + o pote (${room.endSummary.potPoints})` : ""} ficou com ${lastWinner.name}, que jogou a maior primeiro`
                   : `Última vaza (${room.lastTrick.number}) — empate na maior carta; o pote de ${room.lastTrick.potCardCount} cartas ficou com ${lastWinner.name}, que jogou a maior primeiro`
                 : `Última vaza (${room.lastTrick.number}) — empate na maior carta: pote de ${room.lastTrick.potCardCount} cartas em jogo`
-              : `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} levou (+${room.lastTrick.potCards} pontos)`}
+              : room.lastTrick.collected
+                ? `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} recolheu${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : ""}${room.lastTrick.potCards > 0 ? ` (+${room.lastTrick.potCards} pontos)` : ""}`
+                : `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} levou (+${room.lastTrick.potCards} pontos)`}
           </h3>
           <div className="mt-2 flex flex-wrap gap-2.5">
             {room.lastTrick.plays.map((play) => {

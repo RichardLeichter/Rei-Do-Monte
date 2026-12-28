@@ -854,3 +854,20 @@ body {
   max-width: 100%;
   overflow-wrap: break-word;
 }
+
+/* ---------- Tela cheia: menus íntegros e roláveis ----------
+   Em fullscreen o dvh/vh do celular pode não bater com a altura
+   visível; a página e os modais passam a medir em % da tela real.
+   O corpo de todo modal rola sempre (dedo/roda), sem vazar pra mesa. */
+html:fullscreen,
+html:fullscreen body {
+  height: 100%;
+}
+html:fullscreen .pop-page {
+  height: 100% !important;
+  min-height: 100%;
+}
+.modal-scroll {
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}

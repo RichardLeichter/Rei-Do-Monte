@@ -101,6 +101,8 @@ export interface CardData {
   id: string;
   suit: Suit | null;
   rank: number;
+  /** Já recolhida uma vez: pontinho dourado; recolher de novo vira ponto. */
+  collectedOnce?: boolean;
 }
 
 export const SUIT_GLYPH: Record<Suit, string> = {
@@ -317,6 +319,18 @@ export function CardFace({ card }: { card: CardData }) {
         />
       )}
 
+      {card.collectedOnce && (
+        <span
+          aria-hidden
+          style={{
+            position: "absolute", left: "50%", bottom: "4.5%", zIndex: 4,
+            width: "13cqw", height: "13cqw", borderRadius: "50%",
+            transform: "translateX(-50%)",
+            background: "#f6c453", border: "2.6cqw solid #141414",
+            boxShadow: "0 1.2cqw 0 rgba(10,10,10,0.45)",
+          }}
+        />
+      )}
       {!isJoker && !isAce && !isFace && card.suit && (
         <>
           {/* marca d'água central discreta */}
