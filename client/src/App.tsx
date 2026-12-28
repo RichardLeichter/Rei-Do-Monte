@@ -28,7 +28,7 @@ const MODE_META: { id: GameMode; name: string; short: string; desc: string }[] =
   { id: "sem-coringa", name: "Sem coringa", short: "Sem coringa", desc: "Baralhos sem coringas: só o naipe manda, sem carta de fuga." },
   { id: "coringa-maluco", name: "Coringa maluco", short: "C. maluco", desc: "Cada coringa levado numa vaza, pote ou recolhida vale 2 pontos em vez de 1." },
   { id: "curta", name: "Partida curta", short: "Curta", desc: "1 baralho só e mão inicial de 5 cartas: partida rápida do começo ao fim." },
-  { id: "sobrevivencia", name: "Sobrevivência", short: "Sobrevivência", desc: "Zerar a mão elimina (não encerra). Vence quem ficar por último com cartas." },
+  { id: "sobrevivencia", name: "Sobrevivência", short: "Sobreviver", desc: "Zerar a mão elimina (não encerra). Vence quem ficar por último com cartas." },
   { id: "campeonato", name: "Campeonato da sala", short: "Campeonato", desc: "5 partidas seguidas na mesma sala, com os pontos acumulando numa tabela." },
 ];
 function modeMeta(mode: GameMode) {
@@ -104,7 +104,7 @@ const THEME_META: { id: ThemeId; name: string; short: string; desc: string }[] =
   { id: "marmore", name: "Rosa Elétrico", short: "Rosa", desc: "Rosa chapado com azul e amarelo" },
   { id: "taverna", name: "Raio Amarelo", short: "Raio", desc: "Amarelo chapado, rosa e tinta preta" },
   { id: "neon", name: "Noite Pop", short: "Noite", desc: "Azul-marinho, rosa e amarelo" },
-  { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Tinta preta no papel, hachura e cinzas — sem cor" },
+  { id: "nanquim", name: "Nanquim", short: "Nanquim", desc: "Tinta e papel com hachura — cor só nos destaques" },
 ];
 /** Textos antigos salvos com emoji viram texto limpo na tela. */
 function cleanEventText(text: string): string {
@@ -645,7 +645,6 @@ export function App() {
       className={inGame ? "pop-page overflow-hidden" : "pop-page min-h-screen"}
       style={inGame ? { height: "100dvh", overscrollBehavior: "none" } : undefined}
     >
-      <div aria-hidden style={{ height: "env(safe-area-inset-top)", background: "var(--page)" }} />
       <LivingBackground />
       {!session && (
         <Home
@@ -719,7 +718,7 @@ export function App() {
       {session && room && reconnecting && (
         <div
           role="status"
-          className="comic-chip font-display pointer-events-none fixed bottom-[max(0.6rem,env(safe-area-inset-bottom))] left-1/2 z-[60] -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-1.5 text-sm"
+          className="comic-chip font-display pointer-events-none fixed bottom-[max(0.6rem,env(safe-area-inset-bottom))] left-1/2 z-[60] w-max max-w-[94vw] -translate-x-1/2 rounded-full px-4 py-1.5 text-center text-sm leading-tight"
           style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
         >
           Reconectando… sua cadeira está guardada
@@ -925,7 +924,7 @@ function IconBtn(props: { label: string; onClick: () => void; children: React.Re
       aria-label={props.label}
       title={props.label}
       onClick={props.onClick}
-      className="comic-chip flex h-9 w-9 shrink-0 items-center justify-center rounded-full sm:h-10 sm:w-10"
+      className="comic-chip flex h-8 w-8 shrink-0 items-center justify-center rounded-full min-[420px]:h-9 min-[420px]:w-9 sm:h-10 sm:w-10"
     >
       {props.children}
     </button>
@@ -1038,7 +1037,7 @@ function ModeCards(props: {
   if (props.compact) {
     return (
       <div>
-        <div className="grid grid-cols-4 gap-2 lg:grid-cols-7" role="radiogroup" aria-label={props.label ?? "Modo de jogo"}>
+        <div className="grid grid-cols-4 gap-1.5 min-[420px]:gap-2 lg:grid-cols-7" role="radiogroup" aria-label={props.label ?? "Modo de jogo"}>
           {MODE_META.map((m) => {
             const selected = props.value === m.id;
             return (
@@ -1050,7 +1049,7 @@ function ModeCards(props: {
                 aria-label={`Modo ${m.name}: ${m.desc}`}
                 disabled={props.disabled}
                 onClick={() => props.onChange(m.id)}
-                className={`comic-panel relative px-1.5 pb-2 pt-2 text-center transition-transform active:scale-[0.98] disabled:cursor-default ${
+                className={`comic-panel relative min-w-0 px-1 pb-2 pt-2 text-center min-[420px]:px-1.5 transition-transform active:scale-[0.98] disabled:cursor-default ${
                   m.id === "campeonato" ? "col-span-2 lg:col-span-1" : ""
                 }`}
                 style={{
@@ -1065,7 +1064,7 @@ function ModeCards(props: {
                     <ModeArt mode={m.id} />
                   </span>
                 </span>
-                <span className="font-display mt-0.5 flex min-h-[22px] items-start justify-center text-[11px] leading-tight">
+                <span className="font-display mt-0.5 flex min-h-[22px] items-start justify-center break-words text-[10px] leading-tight min-[420px]:text-[11px]">
                   {m.short}
                 </span>
                 {selected && (
@@ -1088,9 +1087,9 @@ function ModeCards(props: {
     );
   }
   return (
-    <div>
+    <div className="min-w-0">
       <div
-        className="no-scrollbar -mx-1 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-1 pb-2 pt-1"
+        className="grid grid-cols-4 gap-1.5 min-[560px]:gap-2.5 lg:grid-cols-7"
         role="radiogroup"
         aria-label={props.label ?? "Modo de jogo"}
       >
@@ -1105,7 +1104,9 @@ function ModeCards(props: {
               aria-label={`Modo ${m.name}: ${m.desc}`}
               disabled={props.disabled}
               onClick={() => props.onChange(m.id)}
-              className="comic-panel relative w-[132px] shrink-0 snap-start px-2.5 pb-2.5 pt-3 text-left transition-transform active:scale-[0.98] disabled:cursor-default sm:w-[148px]"
+              className={`comic-panel relative min-w-0 px-1.5 pb-2 pt-2.5 text-center transition-transform active:scale-[0.98] disabled:cursor-default min-[560px]:px-2.5 min-[560px]:pb-2.5 lg:text-left ${
+                m.id === "campeonato" ? "col-span-2 lg:col-span-1" : ""
+              }`}
               style={{
                 ...(selected
                   ? { background: "#ffffff", boxShadow: "inset 0 0 0 3px var(--ink-line), 3px 3px 0 rgba(10,10,10,0.85)" }
@@ -1113,25 +1114,30 @@ function ModeCards(props: {
                 opacity: props.disabled && !selected ? 0.55 : 1,
               }}
             >
-              <ModeArt mode={m.id} />
-              <span className="font-display mt-2 block text-[15px] leading-tight">{m.name}</span>
-              <span className="mt-0.5 block text-[11px] font-semibold leading-snug" style={{ color: "var(--muted)" }}>
+              <span className="flex min-h-[42px] items-center justify-center lg:justify-start">
+                <ModeArt mode={m.id} />
+              </span>
+              <span className="font-display mt-1 block break-words text-[11px] leading-tight min-[560px]:text-[13px] lg:text-[15px]">
+                <span className="lg:hidden">{m.short}</span>
+                <span className="hidden lg:inline">{m.name}</span>
+              </span>
+              <span className="mt-0.5 hidden text-[11px] font-semibold leading-snug xl:block" style={{ color: "var(--muted)" }}>
                 {m.desc}
               </span>
               {selected && (
                 <span
                   aria-hidden
-                  className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full"
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full min-[560px]:right-1.5 min-[560px]:top-1.5 min-[560px]:h-6 min-[560px]:w-6"
                   style={{ background: "var(--accent)", border: "2.5px solid var(--ink-line)", color: "var(--accent-ink)" }}
                 >
-                  <Icon name="check" size={14} />
+                  <Icon name="check" size={13} />
                 </span>
               )}
             </button>
           );
         })}
       </div>
-      <p className="text-xs font-bold" style={{ color: "var(--page-dim)" }} role="status">
+      <p className="mt-1.5 break-words text-xs font-bold" style={{ color: "var(--page-dim)" }} role="status">
         Modo: {modeMeta(props.value).name} — {modeMeta(props.value).desc}
       </p>
     </div>
@@ -1197,7 +1203,7 @@ function Home(props: {
   const effectiveDecks = mode === "curta" ? 1 : decks;
 
   return (
-    <main className="anim-screen-in relative z-[1] mx-auto flex min-h-[100dvh] w-full max-w-[1440px] flex-col px-4 pb-safe pt-4 sm:px-6 lg:px-10 xl:px-14">
+    <main className="anim-screen-in relative z-[1] mx-auto flex min-h-[100dvh] w-full min-w-0 max-w-[1440px] flex-col px-3 pb-safe pt-3 min-[420px]:px-4 sm:px-6 sm:pt-4 lg:px-10 xl:px-14">
       {/* topo: ajuda e som */}
       <div className="flex items-center justify-end gap-2">
         <span className="mr-auto hidden text-xs font-black uppercase tracking-wide sm:block" style={{ color: "var(--page-dim)" }}>
@@ -1215,9 +1221,9 @@ function Home(props: {
       </div>
 
       {/* herói: nome de quadrinhos + 3 cartas grandes em leque */}
-      <section className="grid items-center gap-2 lg:grid-cols-[1.15fr_1fr] lg:gap-6" aria-label="Rei do Monte">
+      <section className="grid min-w-0 items-center gap-2 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-6" aria-label="Rei do Monte">
         <div className="text-center lg:text-left">
-          <h1 className="font-display title-pop pt-[0.42em] text-[44px] leading-[0.95] sm:text-6xl lg:text-7xl xl:text-8xl">
+          <h1 className="font-display title-pop pt-[0.42em] text-[clamp(36px,11.5vw,44px)] leading-[0.95] sm:text-6xl lg:text-7xl xl:text-8xl">
             <span className="relative inline-block">
               Rei
               <span aria-hidden className="absolute -top-[0.52em] left-[0.08em] block" style={{ width: "0.95em", transform: "rotate(-9deg)" }}>
@@ -1229,14 +1235,14 @@ function Home(props: {
             Monte
           </h1>
           <p
-            className="mx-auto mt-2 max-w-[460px] text-sm font-semibold leading-snug sm:text-base lg:mx-0 lg:text-lg"
+            className="mx-auto mt-2 w-full max-w-[460px] break-words text-sm font-semibold leading-snug sm:text-base lg:mx-0 lg:text-lg"
             style={{ color: "var(--page-dim)" }}
           >
             Siga o naipe, guarde o coringa e some mais pontos — cada carta vale 1 ponto. Quem zerar a mão encerra a
             partida. De 2 a 6 jogadores, com amigos pelo código ou robôs na hora.
           </p>
           {/* nome */}
-          <div className="mx-auto mt-4 max-w-[460px] text-left lg:mx-0">
+          <div className="mx-auto mt-4 w-full min-w-0 max-w-[460px] text-left lg:mx-0">
             <span className="font-display block text-sm uppercase tracking-wide">Seu nome na mesa</span>
             <input
               {...FIELDS.createRoom.name}
@@ -1248,7 +1254,7 @@ function Home(props: {
                 if (e.target.value.trim()) setNameError("");
               }}
               placeholder="Ex.: Richard"
-              className="comic-input mt-1 w-full px-4 py-2.5 text-lg font-semibold"
+              className="comic-input mt-1 w-full min-w-0 px-3 py-2.5 text-base font-semibold min-[420px]:px-4 min-[420px]:text-lg"
             />
             {nameError && (
               <span role="alert" className="mt-1.5 block text-sm font-bold">
@@ -1286,9 +1292,9 @@ function Home(props: {
       </section>
 
       {/* três caminhos claros, sempre visíveis */}
-      <section className="mt-3 grid flex-1 content-start gap-3 lg:grid-cols-3 lg:gap-4" aria-label="Como quer jogar">
+      <section className="mt-3 grid min-w-0 flex-1 content-start gap-3 lg:grid-cols-[repeat(3,minmax(0,1fr))] lg:gap-4" aria-label="Como quer jogar">
         {/* 1) Jogar agora */}
-        <div className="comic-panel flex flex-col p-4 lg:p-5">
+        <div className="comic-panel flex min-w-0 flex-col p-3.5 min-[420px]:p-4 lg:p-5">
           <h2 className="font-display text-lg uppercase tracking-wide">Jogar agora</h2>
           <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
             Partida rápida contra robôs, no modo {modeMeta(mode).name}.
@@ -1298,12 +1304,12 @@ function Home(props: {
             data-nav-primary="true"
             disabled={props.busy}
             onClick={() => withName(() => props.onQuick(effectiveBots, effectiveQuickDecks, turnSeconds, mode))}
-            className="comic-btn font-display mt-3 w-full rounded-3xl py-4 text-4xl uppercase tracking-wide disabled:opacity-50 lg:py-5 lg:text-5xl"
+            className="comic-btn font-display mt-3 w-full min-w-0 rounded-3xl px-2 py-3.5 text-[clamp(28px,9vw,36px)] uppercase leading-none tracking-wide disabled:opacity-50 min-[420px]:py-4 lg:py-5 lg:text-5xl"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
             {props.busy ? "Abrindo…" : "Jogar"}
           </button>
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
+          <div className="mt-3 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
             <Stepper
               label="Robôs"
               value={effectiveBots}
@@ -1335,12 +1341,12 @@ function Home(props: {
         </div>
 
         {/* 2) Criar sala */}
-        <div className="comic-panel flex flex-col p-4 lg:p-5">
+        <div className="comic-panel flex min-w-0 flex-col p-3.5 min-[420px]:p-4 lg:p-5">
           <h2 className="font-display text-lg uppercase tracking-wide">Criar sala</h2>
           <p className="mt-0.5 text-sm font-semibold" style={{ color: "var(--muted)" }}>
             Você recebe um código e um link pra compartilhar com os amigos. Robôs podem completar a mesa.
           </p>
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
+          <div className="mt-3 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
             <Stepper
               label="Jogadores"
               value={effectiveMaxPlayers}
@@ -1363,7 +1369,7 @@ function Home(props: {
             type="button"
             disabled={props.busy}
             onClick={() => withName(() => props.onCreate(effectiveMaxPlayers, effectiveDecks, turnSeconds, mode))}
-            className="comic-btn font-display mt-auto w-full rounded-2xl py-3.5 pt-3.5 text-xl uppercase tracking-wide disabled:opacity-50 lg:text-2xl"
+            className="comic-btn font-display mt-auto w-full min-w-0 break-words rounded-2xl px-2 py-3.5 text-lg uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:text-xl lg:text-2xl"
             style={{ background: "var(--accent2)", color: "#ffffff", marginTop: "auto" }}
           >
             {props.busy ? "Criando…" : "Criar sala"}
@@ -1371,7 +1377,7 @@ function Home(props: {
         </div>
 
         {/* 3) Entrar com código */}
-        <div ref={joinRef} className="comic-panel flex flex-col p-4 lg:p-5">
+        <div ref={joinRef} className="comic-panel flex min-w-0 flex-col p-3.5 min-[420px]:p-4 lg:p-5">
           <h2 className="font-display text-lg uppercase tracking-wide">Entrar com código</h2>
           {props.inviteCode ? (
             <p role="status" className="mt-0.5 text-sm font-bold" style={{ color: "var(--muted)" }}>
@@ -1382,7 +1388,7 @@ function Home(props: {
               Digite o código que seu amigo mandou — ou abra o link de convite que ele já vem preenchido.
             </p>
           )}
-          <div className="mt-3 flex gap-2.5">
+          <div className="mt-3 flex min-w-0 gap-2 min-[420px]:gap-2.5">
             <input
               aria-label="Código da sala"
               value={code}
@@ -1391,13 +1397,13 @@ function Home(props: {
                 if (e.key === "Enter" && code.length >= 4 && !props.busy) withName(() => props.onJoin(code));
               }}
               placeholder="ABC12"
-              className="comic-input font-display min-w-0 flex-1 px-4 py-3 text-center text-2xl tracking-[0.3em]"
+              className="comic-input font-display min-w-0 flex-1 px-2 py-3 text-center text-xl tracking-[0.22em] min-[420px]:px-4 min-[420px]:text-2xl min-[420px]:tracking-[0.3em]"
             />
             <button
               type="button"
               disabled={props.busy || code.length < 4}
               onClick={() => withName(() => props.onJoin(code))}
-              className="comic-btn font-display rounded-2xl px-6 py-3 text-lg uppercase disabled:opacity-50"
+              className="comic-btn font-display shrink-0 rounded-2xl px-4 py-3 text-base uppercase disabled:opacity-50 min-[420px]:px-6 min-[420px]:text-lg"
               style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
             >
               Entrar
@@ -1418,7 +1424,7 @@ function Home(props: {
             {THEME_META.find((t) => t.id === props.theme)?.name}
           </span>
         </div>
-        <div className="mt-1.5 grid max-w-xl grid-cols-5 gap-2">
+        <div className="mt-1.5 grid w-full max-w-xl grid-cols-[repeat(5,minmax(0,1fr))] gap-1.5 min-[420px]:gap-2">
           {THEME_META.map((t) => (
             <button
               key={t.id}
@@ -1430,7 +1436,7 @@ function Home(props: {
               onBlur={() => props.onPreviewTheme(null)}
               aria-label={`Estilo ${t.name} (passe sobre ele para pré-visualizar)`}
               aria-pressed={props.theme === t.id}
-              className="comic-panel relative flex flex-col items-center px-1 pb-1.5 pt-2 transition-transform active:scale-[0.97]"
+              className="comic-panel relative flex min-w-0 flex-col items-center px-0.5 pb-1.5 pt-2 transition-transform active:scale-[0.97] min-[420px]:px-1"
               style={
                 props.theme === t.id
                   ? { boxShadow: "inset 0 0 0 3px var(--ink-line), 2px 2px 0 rgba(10,10,10,0.8)", background: "#ffffff" }
@@ -1438,7 +1444,7 @@ function Home(props: {
               }
             >
               <DeckPreview theme={t.id} width={23} />
-              <span className="font-display mt-1.5 text-xs">{t.short}</span>
+              <span className="font-display mt-1.5 max-w-full truncate text-[11px] min-[420px]:text-xs">{t.short}</span>
               {props.theme === t.id && (
                 <span
                   aria-hidden
@@ -1473,14 +1479,14 @@ function RitmoPicker(props: { value: TurnSeconds; onChange: (v: TurnSeconds) => 
       <div className="text-xs font-black uppercase tracking-wide" style={{ color: "var(--muted)" }}>
         Tempo por jogada
       </div>
-      <div className="mt-1.5 grid grid-cols-2 gap-1.5" role="group" aria-label="Tempo por jogada">
+      <div className="mt-1.5 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-1.5" role="group" aria-label="Tempo por jogada">
         {options.map((o) => (
           <button
             key={o.value}
             type="button"
             aria-pressed={props.value === o.value}
             onClick={() => props.onChange(o.value)}
-            className="font-display rounded-xl px-2 py-1.5 text-sm"
+            className="font-display min-w-0 break-words rounded-xl px-1 py-1.5 text-[12px] leading-tight min-[420px]:px-2 min-[420px]:text-sm"
             style={{
               border: "2.5px solid var(--ink-line)",
               background: props.value === o.value ? "var(--ink-line)" : "#ffffff",
@@ -1504,26 +1510,26 @@ function Stepper(props: {
   onChange: (v: number) => void;
 }) {
   return (
-    <div className="rounded-2xl px-3 py-2" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
-      <div className="text-xs font-black uppercase tracking-wide" style={{ color: "var(--muted)" }}>{props.label}</div>
-      <div className="mt-0.5 flex items-center justify-between">
+    <div className="min-w-0 rounded-2xl px-2 py-2 min-[420px]:px-3" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
+      <div className="truncate text-[11px] font-black uppercase tracking-wide min-[420px]:text-xs" style={{ color: "var(--muted)" }}>{props.label}</div>
+      <div className="mt-0.5 flex min-w-0 items-center justify-between gap-1">
         <button
           type="button"
           aria-label={`Diminuir ${props.label}`}
           disabled={props.disabled || props.value <= props.min}
           onClick={() => props.onChange(props.value - 1)}
-          className="flex h-9 w-9 items-center justify-center rounded-full text-xl font-black disabled:opacity-25"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-lg font-black disabled:opacity-25 min-[420px]:h-9 min-[420px]:w-9 min-[420px]:text-xl"
           style={{ background: "var(--panel)", border: "2.5px solid var(--ink-line)" }}
         >
           −
         </button>
-        <span className="font-display text-2xl">{props.value}</span>
+        <span className="font-display min-w-0 text-xl min-[420px]:text-2xl">{props.value}</span>
         <button
           type="button"
           aria-label={`Aumentar ${props.label}`}
           disabled={props.disabled || props.value >= props.max}
           onClick={() => props.onChange(props.value + 1)}
-          className="flex h-9 w-9 items-center justify-center rounded-full text-xl font-black disabled:opacity-25"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-lg font-black disabled:opacity-25 min-[420px]:h-9 min-[420px]:w-9 min-[420px]:text-xl"
           style={{ background: "var(--panel)", border: "2.5px solid var(--ink-line)" }}
         >
           +
@@ -1585,7 +1591,7 @@ function ThemeModal(props: {
           <span className="font-display title-pop text-lg">{THEME_META.find((t) => t.id === shown)?.name}</span>
           <CrownMark size={30} />
         </div>
-        <div className="table-felt mx-3 mb-3 mt-1 flex items-end justify-center gap-2 rounded-2xl px-3 py-2.5">
+        <div className="table-felt mx-2 mb-3 mt-1 flex flex-wrap items-end justify-center gap-1.5 rounded-2xl px-2 py-2.5 min-[420px]:mx-3 min-[420px]:gap-2 min-[420px]:px-3">
           <SizedCard width={44}><CardBack /></SizedCard>
           <SizedCard width={52}><CardFace card={{ id: "prev-k", suit: "spades", rank: 13 }} /></SizedCard>
           <SizedCard width={44}><CardFace card={{ id: "prev-joker", suit: null, rank: 15 }} /></SizedCard>
@@ -1608,7 +1614,7 @@ function ThemeModal(props: {
           {props.followingRoom && <Icon name="check" size={18} />}
         </button>
       )}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2.5 min-[420px]:gap-3 sm:grid-cols-[repeat(3,minmax(0,1fr))]">
         {THEME_META.map((t) => (
           <button
             key={t.id}
@@ -1620,7 +1626,7 @@ function ThemeModal(props: {
             onBlur={() => props.onPreview(null)}
             aria-label={`Estilo ${t.name} (passe sobre ele para pré-visualizar)`}
             aria-pressed={props.current === t.id}
-            className="relative rounded-2xl p-3 text-left transition-transform active:scale-[0.98]"
+            className="relative min-w-0 rounded-2xl p-2.5 text-left transition-transform active:scale-[0.98] min-[420px]:p-3"
             style={{
               border: "2.5px solid var(--ink-line)",
               background: "#ffffff",
@@ -1679,10 +1685,10 @@ function Lobby(props: {
     }
   };
   return (
-    <main className="anim-screen-in relative z-[1] mx-auto w-full max-w-xl px-4 pb-10 pt-6 lg:max-w-3xl">
+    <main className="anim-screen-in relative z-[1] mx-auto w-full min-w-0 max-w-xl px-3 pb-10 pt-5 min-[420px]:px-4 sm:pt-6 lg:max-w-3xl">
       <div className="flex flex-col items-center text-center">
         <CrownMark size={64} />
-        <h1 className="font-display title-pop mt-2 -rotate-1 text-4xl lg:text-5xl">Sala de espera</h1>
+        <h1 className="font-display title-pop mt-2 -rotate-1 break-words text-[clamp(30px,9vw,36px)] leading-tight lg:text-5xl">Sala de espera</h1>
         <p className="mt-2 text-sm font-bold" role="status" style={{ color: "var(--page-dim)" }}>
           Modo {meta.name} — {meta.desc}
           {room.mode === "campeonato" &&
@@ -1692,7 +1698,7 @@ function Lobby(props: {
           type="button"
           onClick={copyCode}
           aria-label={`Copiar código da sala ${room.code}`}
-          className="comic-btn font-display mt-4 rounded-3xl px-8 py-3 text-4xl tracking-[0.35em]"
+          className="comic-btn font-display mt-4 max-w-full rounded-3xl px-5 py-3 text-[clamp(28px,9vw,36px)] tracking-[0.28em] min-[420px]:px-8 min-[420px]:tracking-[0.35em]"
           style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
         >
           {room.code}
@@ -1702,7 +1708,7 @@ function Lobby(props: {
           data-nav-primary="true"
           onClick={props.onShare}
           aria-label={`Compartilhar sala ${room.code}: manda link e código pros amigos`}
-          className="comic-btn font-display mt-3 inline-flex items-center gap-2 rounded-2xl px-6 py-3 text-lg uppercase tracking-wide"
+          className="comic-btn font-display mt-3 inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl px-4 py-3 text-base uppercase leading-tight tracking-wide min-[420px]:px-6 min-[420px]:text-lg"
           style={{ background: "var(--accent2)", color: "#ffffff" }}
         >
           <Icon name="share" size={20} />
@@ -1714,7 +1720,7 @@ function Lobby(props: {
         </p>
       </div>
 
-      <section className="comic-panel mt-6 p-4" aria-label="Jogadores na sala">
+      <section className="comic-panel mt-6 min-w-0 p-3.5 min-[420px]:p-4" aria-label="Jogadores na sala">
         <h2 className="font-display text-base uppercase tracking-wide">
           Na mesa ({room.players.length}/{room.maxPlayers})
           {room.mode === "duplas" && " · parceiros frente a frente"}
@@ -1723,7 +1729,7 @@ function Lobby(props: {
           {room.players.map((p, idx) => (
             <li
               key={p.id}
-              className="flex items-center gap-3 rounded-2xl px-3 py-2.5"
+              className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-2xl px-2.5 py-2.5 min-[420px]:gap-3 min-[420px]:px-3"
               style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
             >
               <Avatar player={p} size={38} />
@@ -1794,7 +1800,7 @@ function Lobby(props: {
       </section>
 
       {room.mode === "campeonato" && room.champMatchesDone > 0 && (
-        <section className="comic-panel mt-4 p-4" aria-label="Tabela do campeonato">
+        <section className="comic-panel mt-4 min-w-0 p-3.5 min-[420px]:p-4" aria-label="Tabela do campeonato">
           <h2 className="font-display text-base uppercase tracking-wide">
             Tabela do campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas
           </h2>
@@ -1828,12 +1834,12 @@ function Lobby(props: {
       )}
 
       {isHost ? (
-        <section className="comic-panel mt-4 p-4" aria-label="Configuração da partida">
+        <section className="comic-panel mt-4 min-w-0 p-3.5 min-[420px]:p-4" aria-label="Configuração da partida">
           <h2 className="font-display text-base uppercase tracking-wide">Modo de jogo</h2>
           <div className="mt-1">
             <ModeCards value={room.mode} onChange={(m) => props.onConfigure({ mode: m })} label="Modo de jogo da sala" />
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-3">
+          <div className="mt-2 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-3">
             <Stepper
               label="Jogadores"
               value={room.maxPlayers}
@@ -1859,7 +1865,7 @@ function Lobby(props: {
             type="button"
             disabled={room.players.length < 2 || !duplasReady}
             onClick={props.onStart}
-            className="comic-btn font-display mt-4 w-full rounded-2xl py-4 text-xl uppercase tracking-wide disabled:opacity-40"
+            className="comic-btn font-display mt-4 w-full min-w-0 break-words rounded-2xl px-3 py-4 text-lg uppercase leading-tight tracking-wide disabled:opacity-40 min-[420px]:text-xl"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
             {room.players.length < 2
@@ -1874,7 +1880,7 @@ function Lobby(props: {
           </button>
         </section>
       ) : (
-        <p className="comic-panel mt-4 p-4 text-center text-sm font-semibold">
+        <p className="comic-panel mt-4 break-words p-3.5 text-center text-sm font-semibold min-[420px]:p-4">
           Modo {meta.name} · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"} · até {room.maxPlayers}{" "}
           jogadores · {room.turnMs / 1000}s por jogada
           {room.turnMs === 7000 ? " (relâmpago)" : ""}. Esperando o dono da sala começar…
@@ -1901,7 +1907,7 @@ function Lobby(props: {
   );
 }
 
-const AVATAR_COLORS = ["#1296e0", "#ff6fa5", "#ffd21f", "#22b573", "#ff8a3d", "#7c5cff"];
+const AVATAR_COLORS = ["#1296e0", "#f43f5e", "#ffd21f", "#16233f"];
 
 function avatarColor(player: Player): string {
   if (player.isBot) return "#3a4152";
@@ -2320,27 +2326,27 @@ function Table(props: {
   const flyingIds = new Set(oppFly.map((f) => f.key));
 
   return (
-    <div ref={rootRef} className="anim-screen-in relative z-[1] mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-2 pb-safe sm:px-4 lg:max-w-6xl lg:px-6 xl:max-w-[88rem]">
+    <div ref={rootRef} className="anim-screen-in relative z-[1] mx-auto flex h-full min-h-0 w-full min-w-0 max-w-5xl flex-col px-1.5 pb-safe min-[420px]:px-2 sm:px-4 lg:max-w-6xl lg:px-6 xl:max-w-[88rem]">
       {/* topo */}
-      <header className="flex items-center gap-1 pb-1 pt-2.5 sm:gap-1.5">
+      <header className="flex min-w-0 items-center gap-1 pb-1 pt-2.5 sm:gap-1.5">
         <button
           type="button"
           onClick={() => void shareRoom(room.code, props.showToast)}
           aria-label={`Compartilhar sala ${room.code}`}
           title="Compartilhar sala"
-          className="comic-chip font-display flex h-9 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm tracking-widest sm:px-3"
+          className="comic-chip font-display flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-xs tracking-wider min-[420px]:h-9 min-[420px]:gap-1.5 min-[420px]:px-2.5 min-[420px]:text-sm min-[420px]:tracking-widest sm:px-3"
         >
           {room.code}
           <Icon name="share" size={15} />
         </button>
-        <span className="comic-chip flex h-9 shrink-0 items-center whitespace-nowrap rounded-full px-2.5 text-xs font-black sm:px-3">
+        <span className="comic-chip flex h-8 min-w-0 items-center truncate whitespace-nowrap rounded-full px-2 text-[11px] font-black min-[420px]:h-9 min-[420px]:px-2.5 min-[420px]:text-xs sm:px-3">
           {modeMeta(room.mode).short}
           {room.mode === "campeonato" &&
             ` · partida ${Math.min(room.champMatchesDone + (room.status === "playing" ? 1 : 0), room.championshipMatches)}/${room.championshipMatches}`}
           <span className="hidden md:inline"> · Vaza {Math.max(1, room.trickNumber)}</span>
           <span className="hidden lg:inline"> · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"}</span>
         </span>
-        <span className="flex-1" />
+        <span className="min-w-0 flex-1" />
         <IconBtn label="Placar e histórico" onClick={props.onScore}>
           <Icon name="trophy" />
         </IconBtn>
@@ -2513,7 +2519,7 @@ function Table(props: {
           </span>
         )}
         {/* cartas da vaza */}
-        <div className="absolute inset-0 z-[5] flex items-center justify-center px-14 pb-4 pt-4">
+        <div className="absolute inset-0 z-[5] flex items-center justify-center px-12 pb-4 pt-4 min-[420px]:px-14">
           {room.trick.length === 0 ? (
             <div className="flex flex-col items-center text-center">
               <CrownMark size={52} />
@@ -2681,7 +2687,7 @@ function Table(props: {
       {/* instrução curta + pontos + comprar, numa linha só */}
       <div className="flex flex-wrap items-center justify-center gap-1.5 px-1 pt-2 text-center">
         <p
-          className="font-display rounded-full px-3 py-1.5 text-sm leading-tight"
+          className="font-display max-w-full break-words rounded-full px-3 py-1.5 text-center text-[13px] leading-tight min-[420px]:text-sm"
           role="status"
           style={{
             background: myTurn ? "var(--accent)" : "#ffffff",
@@ -2720,7 +2726,7 @@ function Table(props: {
             type="button"
             onClick={props.onDraw}
             disabled={props.drawing}
-            className="comic-btn font-display whitespace-nowrap rounded-full px-4 py-1.5 text-sm uppercase tracking-wide disabled:opacity-50"
+            className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:px-4 min-[420px]:text-sm"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
             Comprar até achar · {room.deckCount}
@@ -2731,7 +2737,7 @@ function Table(props: {
             type="button"
             onClick={props.onCollect}
             aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`}
-            className="comic-btn font-display whitespace-nowrap rounded-full px-4 py-1.5 text-sm uppercase tracking-wide"
+            className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide min-[420px]:px-4 min-[420px]:text-sm"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             Recolher vaza · +
@@ -2743,7 +2749,7 @@ function Table(props: {
             type="button"
             onClick={() => props.onPlay(playableJoker.id)}
             aria-label="Usar o coringa agora"
-            className="comic-btn font-display whitespace-nowrap rounded-full px-4 py-1.5 text-sm uppercase tracking-wide"
+            className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide min-[420px]:px-4 min-[420px]:text-sm"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             Usar coringa
@@ -3534,7 +3540,7 @@ function SeatChip({
       <Avatar player={player} size={24} />
       <span className="min-w-0 leading-none">
         <span className="flex items-center gap-1">
-          <span className="max-w-[72px] truncate text-xs font-black">{isMe ? "Você" : player.name}</span>
+          <span className="max-w-[56px] truncate text-xs font-black min-[420px]:max-w-[72px]">{isMe ? "Você" : player.name}</span>
           {isLeader && (
             <span role="img" aria-label="Líder nos pontos" className="anim-crown-live shrink-0">
               <CrownMark size={15} />
@@ -3640,8 +3646,8 @@ function FinishedPanel(props: {
       }}
     >
       <LivingBackground />
-      <div className="relative z-[1] flex min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-4">
-        <div className="m-auto flex w-full max-w-xl flex-col lg:max-w-3xl">
+      <div className="relative z-[1] flex min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-3 pt-4 min-[420px]:px-4">
+        <div className="m-auto flex w-full min-w-0 max-w-xl flex-col lg:max-w-3xl">
           <div className="relative mx-auto w-fit">
             <div aria-hidden className="absolute -left-8 top-1">
               <Lightning size={20} />
@@ -3670,7 +3676,7 @@ function FinishedPanel(props: {
               return (
                 <li
                   key={p.id}
-                  className="flex items-center gap-2.5 px-3.5 py-1.5"
+                  className="flex min-w-0 items-center gap-2 px-2.5 py-1.5 min-[420px]:gap-2.5 min-[420px]:px-3.5"
                   style={highlighted ? { background: "#ffffff" } : undefined}
                 >
                   <span className="font-display w-7 shrink-0 text-center text-lg">{i + 1}º</span>
@@ -3724,7 +3730,7 @@ function FinishedPanel(props: {
           )}
 
           <section aria-label="Revanche ou encerrar" className="mt-3">
-            <h3 className="font-display text-center text-2xl uppercase leading-tight">Revanche ou encerrar?</h3>
+            <h3 className="font-display break-words text-center text-[clamp(20px,6vw,24px)] uppercase leading-tight">Revanche ou encerrar?</h3>
             <p className="mt-1 text-center text-sm font-bold" style={{ color: "var(--page-dim)" }}>
               {isHost
                 ? "Você criou a sala: escolha o modo da revanche."
@@ -3759,7 +3765,7 @@ function FinishedPanel(props: {
         </div>
       </div>
       <div
-        className="relative z-[2] shrink-0 px-4 pb-safe pt-2.5"
+        className="relative z-[2] shrink-0 px-3 pb-safe pt-2.5 min-[420px]:px-4"
         style={{ background: "var(--page)", boxShadow: "0 -10px 18px -12px rgba(10,10,10,0.55)" }}
       >
         <div className="mx-auto flex w-full max-w-xl gap-2.5 lg:max-w-3xl">
@@ -3773,7 +3779,7 @@ function FinishedPanel(props: {
                 ? `${rematchLabel} no modo ${modeMeta(nextMode).name}`
                 : `Revanche no modo ${modeMeta(nextMode).name} — aguardando o criador da sala`
             }
-            className="comic-btn font-display min-w-0 flex-1 rounded-2xl px-3 py-3.5 text-lg uppercase disabled:opacity-60 sm:text-xl"
+            className="comic-btn font-display min-w-0 flex-1 break-words rounded-2xl px-2 py-3.5 text-base uppercase leading-tight disabled:opacity-60 min-[420px]:px-3 min-[420px]:text-lg sm:text-xl"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
             {rematchLabel}
@@ -3783,7 +3789,7 @@ function FinishedPanel(props: {
             disabled={props.busy}
             onClick={props.onLeave}
             aria-label="Encerrar e voltar ao início"
-            className="comic-btn font-display min-w-0 flex-1 rounded-2xl px-3 py-3.5 text-lg uppercase disabled:opacity-60 sm:text-xl"
+            className="comic-btn font-display min-w-0 flex-1 break-words rounded-2xl px-2 py-3.5 text-base uppercase leading-tight disabled:opacity-60 min-[420px]:px-3 min-[420px]:text-lg sm:text-xl"
             style={{ background: "#ffffff", color: "#141414" }}
           >
             Encerrar
@@ -3804,9 +3810,9 @@ function Modal(props: { title: string; onClose: () => void; children: React.Reac
       role="dialog"
       aria-label={props.title}
     >
-      <div className="comic-panel anim-pop-in max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-b-none p-5 pb-safe sm:rounded-b-[18px]">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-display text-2xl uppercase">{props.title}</h2>
+      <div className="comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-y-auto rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]">
+        <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+          <h2 className="font-display min-w-0 break-words text-xl uppercase leading-tight min-[420px]:text-2xl">{props.title}</h2>
           <IconBtn label="Fechar" onClick={props.onClose}>
             <Icon name="x" />
           </IconBtn>
@@ -3904,11 +3910,11 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
           </li>
         ))}
       </ul>
-      <div className="mt-4 grid grid-cols-2 gap-2.5">
+      <div className="mt-4 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
         <button
           type="button"
           onClick={props.onRules}
-          className="comic-btn font-display rounded-2xl px-4 py-3 text-base uppercase"
+          className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3 text-sm uppercase leading-tight min-[420px]:px-4 min-[420px]:text-base"
           style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
         >
           Regras completas
@@ -3916,7 +3922,7 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
         <button
           type="button"
           onClick={props.onA11y}
-          className="comic-btn font-display rounded-2xl px-4 py-3 text-base uppercase"
+          className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3 text-sm uppercase leading-tight min-[420px]:px-4 min-[420px]:text-base"
           style={{ background: "#ffffff", color: "#141414" }}
         >
           Acessibilidade
@@ -3993,12 +3999,12 @@ function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel
           ? "Você está assistindo a esta partida. Se sair agora, perde o lugar garantido na próxima partida desta sala."
           : "A partida está rolando. Se você sair agora, um robô assume o seu lugar e joga por você até o fim — e se você for o último humano, a sala é apagada."}
       </p>
-      <div className="mt-4 grid grid-cols-2 gap-2.5">
+      <div className="mt-4 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
         <button
           type="button"
           data-nav-primary="true"
           onClick={props.onCancel}
-          className="comic-btn font-display rounded-2xl px-4 py-3.5 text-lg uppercase"
+          className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3.5 text-base uppercase leading-tight min-[420px]:px-4 min-[420px]:text-lg"
           style={{ background: "#ffffff", color: "#141414" }}
         >
           Cancelar
@@ -4008,7 +4014,7 @@ function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel
           disabled={props.busy}
           onClick={props.onConfirm}
           aria-label="Confirmar: sair da partida"
-          className="comic-btn font-display rounded-2xl px-4 py-3.5 text-lg uppercase disabled:opacity-50"
+          className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3.5 text-base uppercase leading-tight disabled:opacity-50 min-[420px]:px-4 min-[420px]:text-lg"
           style={{ background: "#d92b3a", color: "#ffffff" }}
         >
           {props.busy ? "Saindo…" : "Sair"}
@@ -4040,7 +4046,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Modo Sobrevivência", "Aqui zerar a mão NÃO encerra a partida: enquanto houver baralho, a compra pós-vaza refaz sua mão. Quando o baralho acaba e você fica sem cartas, está fora e só assiste. Vence quem ficar por último com cartas na mão — o pote pendente fica com o sobrevivente. Se todos zerarem juntos na mesma vaza, a coroa é decidida nos pontos do monte."],
     ["Modo Campeonato da sala", "5 partidas seguidas na mesma sala, regras clássicas, com os pontos de cada partida acumulando numa tabela (vitórias também contam). Quem tiver mais pontos acumulados depois da 5ª partida é o campeão da sala; se o criador da sala escolher Campeonato de novo na revanche, começa um campeonato novo, com a tabela zerada (ele também pode trocar o modo da revanche). O dono pode zerar a tabela no lobby."],
     ["Convidar e reconectar", "No lobby (e tocando no código da sala na mesa) o botão Compartilhar sala manda link + código — pelo WhatsApp, por exemplo. Quem abre o link já cai na tela inicial com o código preenchido. Se a internet cair ou a aba fechar, reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão, e um aviso discreto mostra enquanto reconecta."],
-    ["Estilo, ajuda e acessibilidade", "São cinco estilos visuais — incluindo o Nanquim, em tinta preta e branco com hachura. Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na mesa, o botão de ajuda (?) explica o que dá pra fazer agora, com a sua mão e a vaza atual. Em Acessibilidade dá pra ligar contraste reforçado e fonte maior; os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
+    ["Estilo, ajuda e acessibilidade", "São cinco estilos visuais — incluindo o Nanquim, em tinta e papel com hachura e cor só nos destaques (amarelo, vermelho e azul). Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na mesa, o botão de ajuda (?) explica o que dá pra fazer agora, com a sua mão e a vaza atual. Em Acessibilidade dá pra ligar contraste reforçado e fonte maior; os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
     ["Teclado e controle", "Nos menus principais (início, lobby, fim de partida e janelas), as setas do teclado e o D-pad/analógico do controle movem um foco bem visível; Enter ou o botão A confirma, Esc ou o botão B volta."],
   ];
   return (
@@ -4066,7 +4072,7 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
   return (
     <Modal title={`Placar · ${modeMeta(room.mode).name}`} onClose={props.onClose}>
       {room.mode === "duplas" && (
-        <div className="mb-3 grid grid-cols-2 gap-2.5" aria-label="Placar das duplas">
+        <div className="mb-3 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5" aria-label="Placar das duplas">
           {[0, 1].map((team) => (
             <div
               key={team}
@@ -4122,7 +4128,7 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
         {ranked.map((p, i) => (
           <li
             key={p.id}
-            className="flex items-center gap-2.5 rounded-2xl px-3 py-2"
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl px-2.5 py-2 min-[420px]:gap-2.5 min-[420px]:px-3"
             style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
           >
             <span className="font-display w-6 text-center">{i + 1}º</span>

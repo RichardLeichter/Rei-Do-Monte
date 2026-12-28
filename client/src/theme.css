@@ -142,7 +142,7 @@
   --deck-bolt: #ffd21f;
 }
 
-/* Nanquim: tinta preta sobre papel, hachura e cinzas — sem nenhuma cor.
+/* Nanquim: tinta preta sobre papel, hachura e cinzas — cor só nos destaques.
    Mesa de tinta preta, cartas em preto e branco, botões como carimbo. */
 [data-theme="nanquim"] {
   --ink-line: #111111;
@@ -150,29 +150,33 @@
   --panel-ink: #141210;
   --muted: #57534a;
   --chip: #ffffff;
-  --danger: #111111;
-  --on-ink: #ffffff;
+  --danger: #d92b3a;
+  --on-ink: #ffd21f;
   --page: #f4efe2;
   --page-ink: #16130e;
   --page-dim: rgba(22, 19, 14, 0.72);
   --dot: rgba(17, 17, 17, 0.09);
   --felt: #171717;
   --felt-dot: rgba(255, 255, 255, 0.14);
-  --accent: #141414;
-  --accent-ink: #ffffff;
-  --accent2: #5c5c5c;
-  --accent3: #000000;
-  --title: #ffffff;
+  /* Destaques pontuais: amarelo nos botões principais/coroa, vermelho
+     nos secundários e naipes vermelhos, azul nos naipes pretos. */
+  --accent: #ffd21f;
+  --accent-ink: #141414;
+  --accent2: #d92b3a;
+  --accent3: #1757c2;
+  --title: #ffd21f;
   --deck-face: #fffdf6;
   --deck-face-2: #eae4d3;
-  --deck-dark: #111111;
-  --deck-red: #4a4a4a;
-  --deck-accent: #f2ecdc;
-  --deck-accent2: #9a958a;
+  --deck-dark: #1757c2;
+  --deck-red: #d92b3a;
+  --deck-accent: #ffd21f;
+  --deck-accent2: #b9b2a2;
+  --deck-skin: #fffdf6;
+  --deck-skin-shade: #ded7c6;
   --deck-back: #1a1a1a;
   --deck-back-2: #000000;
   --deck-wave: #ffffff;
-  --deck-bolt: #ffffff;
+  --deck-bolt: #ffd21f;
 }
 
 .font-display {
@@ -469,8 +473,14 @@ a:focus-visible {
 @media (min-width: 1536px) {
   .hero-fan { transform: scale(1.45); }
 }
-@media (max-width: 380px) {
-  .hero-fan { transform: scale(0.86); }
+@media (max-width: 480px) {
+  .hero-fan { transform: scale(0.94); }
+}
+@media (max-width: 400px) {
+  .hero-fan { transform: scale(0.84); }
+}
+@media (max-width: 350px) {
+  .hero-fan { transform: scale(0.74); }
 }
 
 /* Foco de navegação (teclado/controle): anel grosso e salto leve,
@@ -489,9 +499,11 @@ a:focus-visible {
 }
 
 /* ---------- Nanquim: detalhes de tinta ---------- */
-/* Cartas em preto e branco de verdade, com hachura fina por cima. */
+/* Cartas em tinta e papel com hachura fina; cor só em naipe/coringa/coroa. */
 [data-theme="nanquim"] .rdm-card {
-  filter: grayscale(1) contrast(1.06);
+  /* Sem grayscale: os naipes (vermelho/azul), o coringa e a coroa
+     mantêm a cor de destaque; o resto da carta é tinta e papel. */
+  filter: contrast(1.03);
 }
 [data-theme="nanquim"] .rdm-card::after {
   content: "";
@@ -533,7 +545,7 @@ a:focus-visible {
   box-shadow: 3px 3px 0 rgba(17, 17, 17, 0.9), inset 0 0 0 2px rgba(255, 255, 255, 0.35);
 }
 [data-theme="nanquim"] .nav-focused {
-  outline-color: #111111;
+  outline-color: #1757c2;
   box-shadow: 0 0 0 7px rgba(255, 255, 255, 0.95), 4px 4px 0 rgba(17, 17, 17, 0.9) !important;
 }
 
@@ -585,3 +597,41 @@ a:focus-visible {
 /* Prévia de outro estilo dentro do Nanquim mantém a cor dela. */
 [data-theme]:not([data-theme="nanquim"]) .rdm-card { filter: none; }
 [data-theme]:not([data-theme="nanquim"]) .rdm-card::after { content: none; }
+
+/* ---------- Menus dinâmicos: nada estoura a largura ----------
+   Em qualquer tela (celular pequeno/grande, fonte ampliada do sistema,
+   PC, TV) o conteúdo encolhe e empilha em vez de vazar pra direita:
+   filhos de grade/flex podem encolher abaixo do conteúdo, botões e
+   campos nunca passam do pai e texto longo quebra dentro da caixa. */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+[data-theme] {
+  width: 100%;
+  max-width: 100vw;
+}
+.pop-page *,
+.pop-page *::before,
+.pop-page *::after {
+  min-width: 0;
+}
+.pop-page button,
+.pop-page input,
+.pop-page select,
+.pop-page textarea {
+  max-width: 100%;
+}
+.pop-page img,
+.pop-page svg {
+  max-width: 100%;
+}
+.comic-panel,
+.comic-btn,
+.comic-chip,
+.comic-input,
+.speech {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}

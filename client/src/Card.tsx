@@ -34,8 +34,8 @@ export function cardName(card: CardData): string {
 }
 
 const INK = "#141414";
-const SKIN = "#f6cf9f";
-const SKIN_SHADE = "#e3ac74";
+const SKIN = "var(--deck-skin, #f6cf9f)";
+const SKIN_SHADE = "var(--deck-skin-shade, #e3ac74)";
 
 function inkColor(card: CardData): string {
   if (card.suit === null) return "var(--deck-red)";
@@ -300,43 +300,120 @@ function CourtFigure({ rank, suit, ink }: { rank: number; suit: Suit; ink: strin
   );
 }
 
+/** Estrela de 5 pontas centrada em (cx, cy) — olhos e enfeites do coringa. */
+function starPath(cx: number, cy: number, r: number, rot = -90): string {
+  const pts: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? r : r * 0.46;
+    const a = ((rot + i * 36) * Math.PI) / 180;
+    pts.push(`${(cx + Math.cos(a) * rad).toFixed(1)} ${(cy + Math.sin(a) * rad).toFixed(1)}`);
+  }
+  return `M${pts.join(" L")} Z`;
+}
+
+/**
+ * Coringa redesenhado no nível das figuras da corte: busto ilustrado com
+ * tinta grossa, chapéu de três pontas (vermelha, amarela e azul) com
+ * guizos dourados, olhos de estrela, gola franzida e roupa partida em
+ * duas cores com estrelas e naipes. Silhueta e rosto grandes pra ler
+ * bem até na carta pequena da mão; no Nanquim as três cores do chapéu
+ * são justamente os destaques do tema.
+ */
 function JokerFigure() {
   return (
-    <svg viewBox="0 0 100 132" style={{ width: "100%", height: "100%", display: "block" }} aria-hidden>
-      {/* gola de bobo em pontas */}
-      <path d="M10 132 L28 100 L41 124 L50 98 L59 124 L72 100 L90 132 Z" fill="var(--deck-accent2)" stroke={INK} strokeWidth="3.6" strokeLinejoin="round" />
-      <path d="M28 100 L41 124 L50 98 L43 132 L24 132 Z" fill="var(--deck-accent)" opacity="0.92" />
-      <path d="M72 100 L59 124 L50 98 L57 132 L76 132 Z" fill="var(--deck-dark)" opacity="0.85" />
-      <circle cx="34" cy="120" r="3" fill="#fff" stroke={INK} strokeWidth="2" />
-      <circle cx="66" cy="120" r="3" fill="#fff" stroke={INK} strokeWidth="2" />
-      {/* rosto branco de palhaço da corte */}
-      <ellipse cx="50" cy="68" rx="25" ry="31" fill="#fffaf0" stroke={INK} strokeWidth="3.6" />
-      <path d="M66 46 C72 58 72 78 65 92 C70 76 70 59 66 46Z" fill="#e8ddc8" opacity="0.9" />
-      {/* chapéu de três pontas com guizos */}
+    <svg viewBox="0 0 100 140" style={{ width: "100%", height: "100%", display: "block" }} aria-hidden>
+      {/* roupa partida: metade vermelha, metade azul, losango amarelo */}
+      <path d="M6 150 C8 124 22 108 50 108 L50 150 Z" fill="var(--deck-red)" stroke={INK} strokeWidth="3.6" strokeLinejoin="round" />
+      <path d="M94 150 C92 124 78 108 50 108 L50 150 Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.6" strokeLinejoin="round" />
+      <path d="M78 112 C88 120 93 133 94 150 L80 150 C80 136 79 123 78 112Z" fill="#000" opacity="0.2" />
+      <path d="M14 130 C18 119 26 112 36 109 C29 118 24 131 23 150 L10 150 C10 142 11 135 14 130Z" fill="#fff" opacity="0.16" />
+      <path d={starPath(27, 131, 7)} fill="var(--deck-accent)" stroke={INK} strokeWidth="2.2" strokeLinejoin="round" />
+      <path d={starPath(73, 131, 7)} fill="var(--deck-accent)" stroke={INK} strokeWidth="2.2" strokeLinejoin="round" />
+      <path d="M50 118 L61 132 L50 146 L39 132 Z" fill="var(--deck-accent)" stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+      <circle cx="50" cy="132" r="3.4" fill="#fff" stroke={INK} strokeWidth="2.2" />
+      {/* botões-guzo da roupa */}
+      <circle cx="50" cy="113" r="3.6" fill="var(--deck-accent)" stroke={INK} strokeWidth="2.4" />
+
+      {/* gola franzida de bobo, com pontinhas coloridas */}
       <path
-        d="M50 42 C31 42 16 29 11 7 C26 17 38 15 45 3 C43 -3 46 -7 50 -7 C54 -7 57 -3 55 3 C62 15 74 17 89 7 C84 29 69 42 50 42Z"
-        fill="var(--deck-accent2)"
+        d="M18 104 q4 -12 14 -6 q3 -13 13 -7 q5 -11 12 -4 q7 -7 12 4 q10 -6 13 7 q10 -6 14 6 q-6 10 -16 7 q-13 6 -30 0 q-16 3 -22 -7Z"
+        fill="var(--deck-face)"
+        stroke={INK}
+        strokeWidth="3.4"
+        strokeLinejoin="round"
+      />
+      <circle cx="30" cy="102" r="2.6" fill="var(--deck-red)" stroke={INK} strokeWidth="1.8" />
+      <circle cx="50" cy="99" r="2.6" fill="var(--deck-accent)" stroke={INK} strokeWidth="1.8" />
+      <circle cx="70" cy="102" r="2.6" fill="var(--deck-dark)" stroke={INK} strokeWidth="1.8" />
+
+      {/* pescoço e rosto branco de palhaço da corte */}
+      <rect x="43" y="88" width="14" height="14" rx="5" fill="#e8ddc8" stroke={INK} strokeWidth="3" />
+      <ellipse cx="25" cy="68" rx="4.4" ry="6.5" fill="#fffaf0" stroke={INK} strokeWidth="3" />
+      <ellipse cx="75" cy="68" rx="4.4" ry="6.5" fill="#fffaf0" stroke={INK} strokeWidth="3" />
+      <ellipse cx="50" cy="66" rx="25" ry="30" fill="#fffaf0" stroke={INK} strokeWidth="3.8" />
+      <path d="M67 44 C74 57 74 78 66 91 C71 75 71 58 67 44Z" fill="#e8ddc8" opacity="0.9" />
+      {/* tufos de cabelo nas laterais */}
+      <path d="M27 50 q-7 8 -3 18 q5 -6 5 -13Z" fill="var(--deck-dark)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
+      <path d="M73 50 q7 8 3 18 q-5 -6 -5 -13Z" fill="var(--deck-red)" stroke={INK} strokeWidth="2.6" strokeLinejoin="round" />
+
+      {/* chapéu de três pontas: vermelha, amarela e azul, com guizos */}
+      <path
+        d="M28 44 C18 40 9 29 7 13 C19 21 29 21 37 13 C34 26 32 36 34 46 Z"
+        fill="var(--deck-red)"
         stroke={INK}
         strokeWidth="3.6"
         strokeLinejoin="round"
-        transform="translate(0 11)"
       />
-      <path d="M50 20 C44 30 42 40 43 50 M64 24 C68 34 69 42 68 50" stroke={INK} strokeWidth="2" fill="none" opacity="0.3" transform="translate(0 11)" />
-      <circle cx="10" cy="17" r="6.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
-      <circle cx="50" cy="3" r="6.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
-      <circle cx="90" cy="17" r="6.5" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
-      <path d="M6 19 q4 2 8 0 M46 5 q4 2 8 0 M86 19 q4 2 8 0" stroke={INK} strokeWidth="1.8" fill="none" />
-      <rect x="26" y="48" width="48" height="9" rx="4.5" fill="var(--deck-dark)" stroke={INK} strokeWidth="3.2" />
-      <text x="50" y="55.5" textAnchor="middle" fontSize="9" fontWeight="900" fill="var(--deck-accent)">★ ★ ★</text>
-      {/* olhos de estrela, nariz e sorriso largo */}
-      <text x="38" y="74" textAnchor="middle" fontSize="16" fontWeight="900" fill="var(--deck-dark)">★</text>
-      <text x="62" y="74" textAnchor="middle" fontSize="16" fontWeight="900" fill="var(--deck-red)">★</text>
-      <circle cx="50" cy="79" r="4.6" fill="var(--deck-red)" stroke={INK} strokeWidth="2.6" />
-      <circle cx="48.4" cy="77.4" r="1.4" fill="#fff" opacity="0.9" />
-      <path d="M32 88 Q50 108 68 88 Q50 96 32 88Z" fill="#fff" stroke={INK} strokeWidth="3.2" strokeLinejoin="round" />
-      <path d="M41 94 v4.5 M50 96.5 v4.5 M59 94 v4.5" stroke={INK} strokeWidth="1.9" />
-      <circle cx="31" cy="82" r="4.4" fill="var(--deck-accent2)" opacity="0.65" />
-      <circle cx="69" cy="82" r="4.4" fill="var(--deck-accent2)" opacity="0.65" />
+      <path
+        d="M72 44 C82 40 91 29 93 13 C81 21 71 21 63 13 C66 26 68 36 66 46 Z"
+        fill="var(--deck-dark)"
+        stroke={INK}
+        strokeWidth="3.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M34 46 C36 28 42 14 50 5 C58 14 64 28 66 46 C56 40 44 40 34 46Z"
+        fill="var(--deck-accent)"
+        stroke={INK}
+        strokeWidth="3.6"
+        strokeLinejoin="round"
+      />
+      <path d="M16 24 q5 6 12 8 M84 24 q-5 6 -12 8 M50 12 v24" stroke={INK} strokeWidth="2.2" fill="none" opacity="0.3" strokeLinecap="round" />
+      <path d="M42 18 q3 10 2 20" stroke="#fff" strokeWidth="3" fill="none" opacity="0.55" strokeLinecap="round" />
+      {/* guizos dourados nas pontas */}
+      {([[7, 11], [50, 4], [93, 11]] as [number, number][]).map(([cx, cy]) => (
+        <g key={`${cx}-${cy}`}>
+          <circle cx={cx} cy={cy} r="6.4" fill="var(--deck-accent)" stroke={INK} strokeWidth="3.2" />
+          <path d={`M${cx - 4} ${cy + 2.4} q4 2.4 8 0`} stroke={INK} strokeWidth="1.9" fill="none" strokeLinecap="round" />
+          <circle cx={cx - 2} cy={cy - 2.2} r="1.5" fill="#fff" opacity="0.95" />
+        </g>
+      ))}
+      {/* faixa do chapéu com estrelas */}
+      <path d="M24 44 Q50 34 76 44 L74 55 Q50 46 26 55 Z" fill={INK} stroke={INK} strokeWidth="3" strokeLinejoin="round" />
+      <path d={starPath(36, 47.5, 3.6)} fill="var(--deck-accent)" />
+      <path d={starPath(50, 45.5, 4.2)} fill="#ffffff" />
+      <path d={starPath(64, 47.5, 3.6)} fill="var(--deck-accent)" />
+
+      {/* sobrancelhas levantadas e olhos de estrela */}
+      <path d="M30 58 q7 -6 14 -2 M56 56 q7 -4 14 2" stroke={INK} strokeWidth="3.2" fill="none" strokeLinecap="round" />
+      <path d={starPath(38, 67, 7.4)} fill="var(--deck-dark)" stroke={INK} strokeWidth="2.4" strokeLinejoin="round" />
+      <path d={starPath(62, 67, 7.4)} fill="var(--deck-red)" stroke={INK} strokeWidth="2.4" strokeLinejoin="round" />
+      <circle cx="38" cy="67" r="1.7" fill="#fff" />
+      <circle cx="62" cy="67" r="1.7" fill="#fff" />
+
+      {/* nariz de palhaço e bochechas */}
+      <circle cx="50" cy="76" r="5.6" fill="var(--deck-red)" stroke={INK} strokeWidth="2.8" />
+      <circle cx="48" cy="74" r="1.7" fill="#fff" opacity="0.95" />
+      <circle cx="32" cy="80" r="4.6" fill="var(--deck-red)" opacity="0.4" />
+      <circle cx="68" cy="80" r="4.6" fill="var(--deck-red)" opacity="0.4" />
+
+      {/* sorriso largo aberto, com dentes e língua */}
+      <path d="M31 84 Q50 106 69 84 Q50 93 31 84Z" fill="#7a1020" stroke={INK} strokeWidth="3.4" strokeLinejoin="round" />
+      <path d="M36 87.5 Q50 94 64 87.5 L61 93 Q50 98 39 93 Z" fill="#ffffff" stroke={INK} strokeWidth="2.2" strokeLinejoin="round" />
+      <path d="M44 91.5 v3.6 M56 91.5 v3.6" stroke={INK} strokeWidth="1.7" />
+      <path d="M43 98.5 Q50 94.5 57 98.5 Q50 103 43 98.5Z" fill="var(--deck-red)" stroke={INK} strokeWidth="2" strokeLinejoin="round" />
+      {/* covinhas do sorriso */}
+      <path d="M28 81 q-2.5 3 -1 6.5 M72 81 q2.5 3 1 6.5" stroke={INK} strokeWidth="2.4" fill="none" strokeLinecap="round" />
     </svg>
   );
 }
@@ -447,14 +524,29 @@ export function CardFace({ card }: { card: CardData }) {
 
       {isJoker && (
         <div style={archStyle}>
-          <div style={{ position: "absolute", inset: "4% 7% 15%" }}>
+          {/* confetes de estrela atrás do busto */}
+          <svg viewBox="0 0 100 140" preserveAspectRatio="none" aria-hidden style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}>
+            <path d={starPath(13, 22, 5)} fill="var(--deck-red)" opacity="0.75" />
+            <path d={starPath(87, 18, 5.6)} fill="var(--deck-dark)" opacity="0.75" />
+            <path d={starPath(90, 52, 4)} fill="var(--deck-accent)" stroke={INK} strokeWidth="1.4" opacity="0.9" />
+            <path d={starPath(10, 56, 4)} fill="var(--deck-accent)" stroke={INK} strokeWidth="1.4" opacity="0.9" />
+            <circle cx="18" cy="40" r="2.2" fill="var(--deck-dark)" opacity="0.65" />
+            <circle cx="82" cy="36" r="2.2" fill="var(--deck-red)" opacity="0.65" />
+          </svg>
+          <div style={{ position: "absolute", inset: "2.5% 5% 0" }}>
             <JokerFigure />
           </div>
+          {/* faixa com o nome, sobre a roupa — sempre dentro da carta */}
           <div
             className="font-display"
             style={{
-              position: "absolute", left: 0, right: 0, bottom: "3.5%", textAlign: "center",
-              fontSize: "12cqw", letterSpacing: "0.05em", whiteSpace: "nowrap", color: "var(--deck-red)", textShadow: EMBOSS_SOFT,
+              position: "absolute", left: "4%", right: "4%", bottom: "3%",
+              textAlign: "center", fontSize: "10cqw", letterSpacing: "0.03em",
+              whiteSpace: "nowrap", color: "#ffffff",
+              background: "var(--deck-red)", border: "2.2cqw solid #141414",
+              borderRadius: "4cqw", padding: "1.2cqw 0",
+              boxShadow: "0 1.6cqw 0 rgba(10,10,10,0.45)",
+              textShadow: "0.7cqw 0.7cqw 0 rgba(20,20,20,0.75)",
             }}
           >
             CORINGA
