@@ -35,33 +35,41 @@ async function rpc<T>(fn: string, body: Record<string, unknown>): Promise<T> {
   return (await res.json()) as T;
 }
 
-// Limpeza de salas abandonadas pra economizar armazenamento, oportunista
-// ao criar sala (no máximo 1x por hora por instância da função):
-// - lobby parado há mais de 24h: ninguém começou, apaga;
-// - qualquer sala parada há mais de 7 dias: apaga.
-// Partida em andamento e sala em revanche/campeonato (status playing ou
-// finished) nunca entram na limpeza de 24h — só na de 7 dias sem uso.
-// Falha aqui nunca bloqueia o jogo.
+// Regra de armazenamento: sala só vive enquanto tem humano dentro.
+// Quem sai pelo botão apaga na hora se era o último humano (leaveRoom);
+// quem caiu/fechou o app sem sair não chama nada, então esta varredura
+// (oportunista ao criar sala, no máximo 1x por hora por instância)
+// apaga salas paradas há mais de 24h (ninguém voltou) e qualquer sala
+// só de robôs parada há mais de 1h. Falha aqui nunca bloqueia o jogo.
 let lastCleanupAt = 0;
 async function cleanupAbandonedRooms(): Promise<void> {
   const now = Date.now();
   if (now - lastCleanupAt < 60 * 60 * 1000) return;
   lastCleanupAt = now;
-  const deleteWhere = async (params: Record<string, string>): Promise<void> => {
-    const url = new URL(`${SUPABASE_URL}/rest/v1/rooms`);
-    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-    await fetch(url, {
-      method: "DELETE",
-      headers: { ...supabaseHeaders(), Prefer: "return=minimal" },
-      signal: AbortSignal.timeout(3000),
-    });
-  };
   try {
-    await deleteWhere({
-      updated_at: `lt.${new Date(now - 24 * 60 * 60 * 1000).toISOString()}`,
-      "state->>status": "eq.lobby",
-    });
-    await deleteWhere({ updated_at: `lt.${new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString()}` });
+    const url = new URL(`${SUPABASE_URL}/rest/v1/rooms`);
+    url.searchParams.set("select", "code,state,updated_at");
+    url.searchParams.set("updated_at", `lt.${new Date(now - 60 * 60 * 1000).toISOString()}`);
+    url.searchParams.set("limit", "50");
+    const res = await fetch(url, { headers: supabaseHeaders(), signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return;
+    const stale = (await res.json()) as Array<{
+      code: string;
+      state: { players?: Array<{ isBot?: boolean }> } | null;
+      updated_at: string;
+    }>;
+    for (const row of stale) {
+      const botOnly = !row.state?.players?.some((pl) => !pl.isBot);
+      const idleMs = now - new Date(row.updated_at).getTime();
+      if (!botOnly && idleMs <= 24 * 60 * 60 * 1000) continue;
+      const del = new URL(`${SUPABASE_URL}/rest/v1/rooms`);
+      del.searchParams.set("code", `eq.${row.code}`);
+      await fetch(del, {
+        method: "DELETE",
+        headers: { ...supabaseHeaders(), Prefer: "return=minimal" },
+        signal: AbortSignal.timeout(3000),
+      });
+    }
   } catch {
     /* limpeza é oportunista: o jogo segue igual */
   }

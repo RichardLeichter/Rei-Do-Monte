@@ -22,11 +22,17 @@ $$;
 create or replace function public.rdm_insert_room(p_state jsonb)
 returns boolean language plpgsql security definer set search_path = public as $$
 begin
-  -- Limpeza de abandonadas: lobby parado há 24h sai; partida em andamento
-  -- e sala em revanche/campeonato só saem com 7 dias sem uso.
+  -- Limpeza de abandonadas: sala parada há mais de 24h sai (ninguém
+  -- voltou); sala só de robôs parada há mais de 1h também sai. Sala só
+  -- vive enquanto tem humano dentro (leaveRoom apaga na hora ao sair
+  -- o último humano; isto aqui cobre quem fechou o app sem sair).
+  delete from public.rooms where updated_at < now() - interval '24 hours';
   delete from public.rooms
-   where updated_at < now() - interval '24 hours' and state->>'status' = 'lobby';
-  delete from public.rooms where updated_at < now() - interval '7 days';
+   where updated_at < now() - interval '1 hour'
+     and not exists (
+       select 1 from jsonb_array_elements(coalesce(state->'players', '[]'::jsonb)) as pl
+        where coalesce((pl->>'isBot')::boolean, false) = false
+     );
   insert into public.rooms (code, state, version)
   values (p_state->>'code', p_state, coalesce((p_state->>'version')::int, 0))
   on conflict (code) do nothing;

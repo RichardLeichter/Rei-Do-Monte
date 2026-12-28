@@ -628,9 +628,8 @@ a:focus-visible {
 [data-font="muito-grande"] .text-\[12px\] { font-size: 16.5px; }
 [data-font="muito-grande"] .text-\[13px\] { font-size: 18px; }
 [data-font="muito-grande"] .text-\[15px\] { font-size: 20px; }
-/* Nome no chip do jogador acompanha a fonte (sem truncar "Duquesa"). */
-[data-font="grande"] .seat-name { max-width: 80px; }
-[data-font="muito-grande"] .seat-name { max-width: 104px; }
+/* Nome no chip do jogador: sem teto de largura — a box cresce com a
+   fonte e nada corta (nome tem até 9 letras). */
 
 /* ---------- Modo noturno/leitura: SÓ a interface amarela ----------
    Nada de véu/filtro sobre o jogo inteiro (isso amarelava as cartas

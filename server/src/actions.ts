@@ -59,7 +59,11 @@ const modeSchema = z.enum([
   "sobrevivencia",
   "campeonato",
 ]);
-const nameSchema = z.string().trim().min(1, "Escolha um nome para jogar.").max(20);
+const nameSchema = z
+  .string()
+  .trim()
+  .min(1, "Escolha um nome para jogar.")
+  .max(9, "Nome com até 9 letras, pra caber nas caixinhas da mesa.");
 const codeSchema = z.string().trim().min(4).max(8);
 const tokenSchema = z.string().min(1).max(64);
 
@@ -354,8 +358,10 @@ export const Actions = {
   }),
 
   joinRoom: defineAction({
-    description: "Entra numa sala pelo código; no meio da partida entra como espectador e joga na próxima. A mesma conta recupera o lugar.",
-    request: z.object({ code: codeSchema, name: nameSchema }),
+    description: "Entra numa sala pelo código (nome novo com até 9 letras); no meio da partida entra como espectador e joga na próxima. A mesma conta recupera o lugar, mesmo com nome antigo maior.",
+    // Aceita nome antigo maior só pra reconectar na própria cadeira;
+    // cadeira nova exige até 9 letras (checado no handler).
+    request: z.object({ code: codeSchema, name: z.string().trim().min(1, "Escolha um nome para jogar.").max(20) }),
     response: z.object({
       code: z.string(),
       token: z.string(),
@@ -383,6 +389,9 @@ export const Actions = {
         pushEvent(state, "join", existing.id, `${existing.name} voltou à mesa.`);
         await saveRoom(ctx, state);
         return { code: state.code, token: existing.token, playerId: existing.id, rejoined: true, spectating: !!existing.spectating };
+      }
+      if (args.name.length > 9) {
+        throw new Error("Nome com até 9 letras, pra caber nas caixinhas da mesa.");
       }
       const spectating = state.status !== "lobby";
       if (spectating && state.players.length >= 6) {
@@ -756,63 +765,66 @@ export const Actions = {
   }),
 
   leaveRoom: defineAction({
-    description: "Sai da sala (Encerrar na tela final); durante a partida o lugar vira robô para não travar o jogo, e se era o último humano a sala é apagada de vez.",
+    description: "Sai da sala (lobby, partida ou Encerrar na tela final/revanche): se era o último humano — partida só com robôs, por exemplo — a sala encerra na hora e é apagada, sem gastar armazenamento; com jogadores reais dentro, a partida continua pros demais (o lugar vira robô, o comando passa pra outro humano) e só apaga quando todos os humanos saírem.",
     request: z.object({ code: codeSchema, token: tokenSchema }),
-    response: okError,
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), roomDeleted: z.boolean() }),
     async handler(ctx, args) {
       const loaded = await loadRoom(ctx, args.code);
-      if (!loaded) return { ok: true, error: null };
+      if (!loaded) return { ok: true, error: null, roomDeleted: true };
       const { state } = loaded;
       let me: PlayerT;
       try {
         me = requirePlayer(state, args.token);
       } catch {
-        return { ok: true, error: null };
+        return { ok: true, error: null, roomDeleted: false };
       }
+      // Regra única pra lobby, partida e revanche: saiu o último humano,
+      // a sala é apagada na hora; restou humano, a sala continua viva.
+      const humansLeft = () => state.players.filter((p) => !p.isBot && p.id !== me.id).length;
+      const passHost = () => {
+        if (state.hostId !== me.id) return;
+        const nextHuman = state.players.find((p) => !p.isBot && p.id !== me.id);
+        if (nextHuman) {
+          state.hostId = nextHuman.id;
+          pushEvent(state, "system", nextHuman.id, `${me.name} saiu — o comando da sala passou pra ${nextHuman.name}.`);
+        }
+      };
       if (me.spectating) {
         state.players = state.players.filter((p) => p.id !== me.id);
-        // Sem nenhum humano, a sala acabou: apaga em vez de guardar robôs.
-        if (state.players.every((p) => p.isBot)) {
+        if (humansLeft() === 0) {
           await deleteRoomRow(ctx, state.code);
-          return { ok: true, error: null };
+          return { ok: true, error: null, roomDeleted: true };
         }
         pushEvent(state, "leave", me.id, `${me.name} parou de assistir.`);
         await saveRoom(ctx, state);
-        return { ok: true, error: null };
+        return { ok: true, error: null, roomDeleted: false };
       }
       if (state.status === "playing") {
+        // Só robôs + você: sair encerra a partida na hora e apaga a sala.
+        if (humansLeft() === 0) {
+          await deleteRoomRow(ctx, state.code);
+          return { ok: true, error: null, roomDeleted: true };
+        }
+        // Jogadores reais dentro: seu lugar vira robô, o comando passa
+        // (se era seu) e a partida continua pros demais.
         me.isBot = true;
         me.token = "";
-        // Último humano saiu no meio: ninguém vai voltar pra essa mesa,
-        // então a sala é apagada em vez de ficar só com robôs.
-        if (state.players.every((p) => p.isBot)) {
-          await deleteRoomRow(ctx, state.code);
-          return { ok: true, error: null };
-        }
         state.lastMoveAt = Date.now() - 1000;
-        pushEvent(state, "leave", me.id, `${me.name} saiu — um robô assumiu o lugar.`);
-        if (state.hostId === me.id) {
-          const nextHuman = state.players.find((p) => !p.isBot);
-          if (nextHuman) state.hostId = nextHuman.id;
-        }
+        pushEvent(state, "leave", me.id, `${me.name} saiu — um robô assumiu o lugar e a partida continua.`);
+        passHost();
         await saveRoom(ctx, state);
-        return { ok: true, error: null };
+        return { ok: true, error: null, roomDeleted: false };
+      }
+      // Lobby ou tela final/revanche.
+      if (humansLeft() === 0) {
+        await deleteRoomRow(ctx, state.code);
+        return { ok: true, error: null, roomDeleted: true };
       }
       state.players = state.players.filter((p) => p.id !== me.id);
       pushEvent(state, "leave", me.id, `${me.name} saiu da sala.`);
-      if (state.hostId === me.id) {
-        const nextHuman = state.players.find((p) => !p.isBot);
-        if (nextHuman) state.hostId = nextHuman.id;
-      }
-      // Encerrar/sair sendo o último humano (lobby ou tela final): a
-      // sessão acabou de vez e a sala é apagada. Com amigos ainda dentro,
-      // ela continua viva pra revanche/campeonato, com novo criador.
-      if (state.players.every((p) => p.isBot)) {
-        await deleteRoomRow(ctx, state.code);
-        return { ok: true, error: null };
-      }
+      passHost();
       await saveRoom(ctx, state);
-      return { ok: true, error: null };
+      return { ok: true, error: null, roomDeleted: false };
     },
   }),
 

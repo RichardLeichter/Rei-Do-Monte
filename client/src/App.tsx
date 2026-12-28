@@ -28,7 +28,8 @@ import {
 } from "./sound";
 import { storageGet, storageRemove, storageSet } from "./storage";
 
-const FIELDS = { createRoom: { name: {} } };
+// Limite do nome igual ao do servidor (nameSchema max 9).
+const FIELDS = { createRoom: { name: { maxLength: 9, required: true } } };
 
 type Room = ApiResponse<typeof api, "getRoom">["room"];
 type Player = Room["players"][number];
@@ -206,7 +207,8 @@ export function App() {
     return stored;
   });
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
-  const [name, setName] = useState(() => storageGet("rei-nome") ?? "");
+  // Nome tem até 9 letras (limite do servidor); nome antigo maior é cortado.
+  const [name, setName] = useState(() => (storageGet("rei-nome") ?? "").slice(0, 9));
   const [homeTheme, setHomeTheme] = useState<ThemeId>("monte");
   const [themePref, setThemePref] = useState<string>(() => normalizeThemePref(storageGet("rei-tema") ?? "sala"));
   const [toast, setToast] = useState("");
@@ -364,9 +366,14 @@ export function App() {
   });
   const leaveRoom = useMutation({
     mutationFn: () => api.leaveRoom(roomArgs),
-    onSuccess: () => {
+    onSuccess: (r) => {
       sfx.back();
       exitToHome();
+      showToast(
+        r.roomDeleted
+          ? "Você saiu — a sala foi encerrada e apagada."
+          : "Você saiu — a partida continua com os demais jogadores.",
+      );
     },
     onError: () => {
       sfx.back();
@@ -776,7 +783,7 @@ export function App() {
           <button
             type="button"
             data-sfx="back"
-            onClick={() => exitToHome()}
+            onClick={() => leaveRoom.mutate()}
             className="mt-2 px-4 py-2 text-sm font-black underline"
           >
             Sair e voltar ao início
@@ -801,7 +808,7 @@ export function App() {
             <button
               type="button"
               data-sfx="back"
-              onClick={() => exitToHome()}
+              onClick={() => leaveRoom.mutate()}
               className="comic-btn font-display rounded-2xl px-6 py-3 text-lg"
               style={{ background: "#ffffff", color: "#141414" }}
             >
@@ -912,6 +919,8 @@ export function App() {
       {confirmLeave && room && (
         <ConfirmLeaveModal
           spectating={room.you.spectating}
+          otherHumans={room.players.filter((p) => !p.isBot && p.id !== room.you.playerId).length}
+          isHost={room.you.isHost}
           busy={leaveRoom.isPending}
           onCancel={() => setConfirmLeave(false)}
           onConfirm={() => { setConfirmLeave(false); leaveRoom.mutate(); }}
@@ -1358,7 +1367,9 @@ function Home(props: {
           </p>
           {/* nome */}
           <div className="mx-auto mt-4 w-full min-w-0 max-w-[460px] text-left lg:mx-0">
-            <span className="font-display block text-sm uppercase tracking-wide">Seu nome na mesa</span>
+            <span className="font-display block text-sm uppercase tracking-wide">
+              Seu nome na mesa <span className="normal-case tracking-normal" style={{ color: "var(--page-dim)" }}>(até 9 letras)</span>
+            </span>
             <input
               {...FIELDS.createRoom.name}
               data-name-input=""
@@ -2539,7 +2550,7 @@ function Table(props: {
 
       {/* jogadores: fileira no celular; em volta da mesa no PC/TV */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-center gap-1 px-1 pb-1 pt-2 lg:pointer-events-none lg:absolute lg:inset-0 lg:z-30 lg:block lg:p-0">
+      <div className="flex flex-wrap items-center justify-center gap-1.5 px-1 pb-1 pt-2 lg:pointer-events-none lg:absolute lg:inset-0 lg:z-30 lg:block lg:p-0">
         {opponents.map((p, i) => (
           <div key={p.id} className={`shrink-0 lg:absolute ${seatPos[i] ?? ""}`}>
             <SeatChip
@@ -2698,7 +2709,7 @@ function Table(props: {
             aria-hidden
             className="anim-suit-out font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
             style={{
-              fontSize: "clamp(130px, 36vmin, 270px)",
+              fontSize: "clamp(205px, 55vmin, 410px)",
               color: "var(--deck-bolt)",
               opacity: 0.34,
               textShadow: "4px 4px 0 rgba(20,20,20,0.55)",
@@ -2714,7 +2725,7 @@ function Table(props: {
             aria-hidden
             className="anim-suit-in font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
             style={{
-              fontSize: "clamp(130px, 36vmin, 270px)",
+              fontSize: "clamp(205px, 55vmin, 410px)",
               color: "var(--deck-bolt)",
               opacity: 0.34,
               textShadow: "4px 4px 0 rgba(20,20,20,0.55)",
@@ -2728,8 +2739,8 @@ function Table(props: {
         <div className="absolute inset-0 z-[5] flex items-center justify-center px-12 pb-4 pt-4 min-[420px]:px-14">
           {room.trick.length === 0 ? (
             <div className="flex flex-col items-center text-center">
-              <CoinMark size={56} />
-              <span className="comic-chip font-display mt-2 rounded-full px-3 py-1 text-sm">
+              {/* Sem moeda no centro: ela fica só no líder/placar/última vaza. */}
+              <span className="comic-chip font-display rounded-full px-3 py-1 text-sm">
                 {room.status === "finished"
                   ? "Fim da partida"
                   : potCount > 0
@@ -2767,9 +2778,9 @@ function Table(props: {
                       </SizedCard>
                     </div>
                     <figcaption
-                      className="truncate whitespace-nowrap rounded-full px-1.5 py-0.5 text-center font-black leading-tight"
+                      className="whitespace-nowrap rounded-full px-1.5 py-0.5 text-center font-black leading-tight"
                       style={{
-                        width: "calc(100% + 10px)",
+                        minWidth: "calc(100% + 10px)",
                         fontSize: winning && tiedTop ? 9 : 11,
                         background: winning ? "var(--accent)" : "#ffffff",
                         color: winning ? "var(--accent-ink)" : "#141414",
@@ -3183,9 +3194,16 @@ function Hand(props: {
   }, [handKey]);
 
   const w = n <= 5 ? 82 : n <= 7 ? 74 : n <= 10 ? 64 : 54;
-  const avail = Math.min(Math.max(wrapW - 68, 220), 620);
+  const avail = Math.min(Math.max(wrapW - 76, 220), 620);
   const step = n > 1 ? Math.min(w * 0.72, (avail - w) / (n - 1)) : w;
   const totalW = n > 0 ? w + step * (n - 1) : 0;
+  /* Leque meio circular de verdade, mesmo com 20+ cartas: o ângulo das
+     pontas e a queda do arco crescem com a mão (em vez de achatar), o
+     centro fica alto e as pontas descem numa curva. O espaço de baixo
+     acompanha a queda pra ponta nunca cortar na legenda/borda. */
+  const halfAngle = n <= 1 ? 0 : n < 8 ? ((n - 1) / 2) * Math.min(5, 26 / n) : Math.min(27, 13 + (n - 8) * 1.05);
+  const arcDropMax = n <= 1 ? 0 : n < 8 ? ((n - 1) / 2) * 1.6 : Math.min(46, 18 + (n - 8) * 1.7);
+  const playableLift = Math.max(8, 16 - Math.max(0, n - 10) * 0.8);
 
   const indexFromX = (clientX: number, clamp: boolean): number | null => {
     const el = wrapRef.current;
@@ -3272,10 +3290,12 @@ function Hand(props: {
         ref={wrapRef}
         role="group"
         aria-label="Sua mão. Arraste uma carta jogável até a mesa ou toque nela para jogar."
-        className="relative flex items-end justify-center px-1 pb-1"
+        className="relative flex items-end justify-center px-1"
         style={{
-          minHeight: n === 0 ? 72 : w * 1.4 + 44,
+          minHeight: n === 0 ? 72 : w * 1.4 + 44 + arcDropMax,
           paddingTop: 42,
+          paddingBottom: 4 + arcDropMax,
+          transition: "min-height 0.25s ease, padding-bottom 0.25s ease",
           touchAction: "none",
           userSelect: "none",
           WebkitUserSelect: "none",
@@ -3423,10 +3443,21 @@ function Hand(props: {
           const forced = props.forcedCardId === card.id;
           const dist = focus === null ? 99 : Math.abs(i - focus);
           const isFocus = dist === 0;
-          const baseAngle = (i - (n - 1) / 2) * Math.min(5, 26 / Math.max(n, 1));
+          // t: -1 na ponta esquerda, 0 no centro, 1 na ponta direita.
+          const t = n > 1 ? (i - (n - 1) / 2) / ((n - 1) / 2) : 0;
+          const baseAngle = t * halfAngle;
           const angle = isFocus ? 0 : dist === 1 ? baseAngle * 0.55 : baseAngle;
-          const baseLift = playable ? -16 : Math.abs(i - (n - 1) / 2) * 1.6;
-          const lift = isFocus ? -42 : dist === 1 ? Math.min(baseLift, -18) : dist === 2 ? Math.min(baseLift, -6) : baseLift;
+          // Queda do arco (parábola): centro alto, pontas descem. Jogável
+          // sobe só um pouco por cima da curva, sem achatar o leque.
+          const arcDrop = arcDropMax * t * t;
+          const baseLift = arcDrop - (playable ? playableLift : 0);
+          const lift = isFocus
+            ? arcDrop - 48
+            : dist === 1
+              ? baseLift - 18
+              : dist === 2
+                ? baseLift - 8
+                : baseLift;
           const scale = isFocus ? (n <= 5 ? 1.1 : 1.2) : dist === 1 ? 1.04 : 1;
           const shiftX = focus === null || isFocus ? 0 : (i < focus ? -1 : 1) * (dist === 1 ? 13 : dist === 2 ? 6 : 0);
           const isDragged = drag?.card.id === card.id;
@@ -3523,6 +3554,8 @@ function Hand(props: {
                     className="anim-pop-in font-display pointer-events-none absolute left-1/2 z-[70] flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-1 leading-none"
                     style={{
                       bottom: "calc(100% + 10px)",
+                      // Nas pontas do leque o valor puxa pra dentro da tela.
+                      marginLeft: Math.round(t * -22),
                       fontSize: card.suit === null ? 22 : 36,
                       background: card.suit === null ? "var(--accent2)" : "#ffffff",
                       color:
@@ -3796,7 +3829,7 @@ function SeatChip({
     <div
       ref={chipRef}
       data-seat={player.id}
-      className={`relative flex shrink-0 items-center gap-1 rounded-full py-0.5 pl-0.5 pr-2${receiving ? " anim-seat-pop" : ""}`}
+      className={`relative flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3${receiving ? " anim-seat-pop" : ""}`}
       style={{
         background: isTurn ? "var(--accent)" : "#ffffff",
         color: isTurn ? "var(--accent-ink)" : "#141414",
@@ -3808,12 +3841,14 @@ function SeatChip({
     >
       {isTurn && <TurnBar timePct={timePct} urgent={urgent} w={chipSize.w} h={chipSize.h} />}
       <Avatar player={player} size={24} />
-      <span className="min-w-0 leading-none">
+      {/* Sem teto de largura nem truncar: nome (até 9 letras) e "mão N"
+          sempre inteiros; a box cresce e a fileira quebra de linha. */}
+      <span className="shrink-0 leading-none">
         <span className="flex items-center gap-1">
-          <span className="seat-name max-w-[56px] truncate text-xs font-black min-[420px]:max-w-[72px]">{isMe ? "Você" : player.name}</span>
+          <span className="whitespace-nowrap text-xs font-black">{isMe ? "Você" : player.name}</span>
           {isLeader && (
             <span role="img" aria-label="Líder nos pontos" className="inline-flex shrink-0">
-              <CoinMark size={17} />
+              <CoinMark size={16} />
             </span>
           )}
         </span>
@@ -4511,11 +4546,17 @@ function SettingsModal(props: {
         )}
         {row(
           props.room.status === "playing" ? "Sair da partida" : "Encerrar e sair",
-          props.room.you.spectating
-            ? "Para de assistir e volta pra tela inicial."
-            : props.room.status === "playing"
-              ? "Um robô assume o seu lugar e a partida continua."
-              : "Fecha a sala pra você e volta pra tela inicial.",
+          (() => {
+            const otherHumans = props.room.players.filter(
+              (p) => !p.isBot && p.id !== props.room.you.playerId,
+            ).length;
+            if (otherHumans === 0)
+              return "Você é o único jogador real: ao sair, a sala encerra na hora e é apagada.";
+            if (props.room.you.spectating) return "Para de assistir; a partida continua com os demais.";
+            return props.room.status === "playing"
+              ? "Um robô assume o seu lugar e a partida continua pros demais jogadores."
+              : "Você sai e a sala continua pros demais jogadores.";
+          })(),
           <Icon name="x" size={24} />,
           props.onLeave,
           true,
@@ -4527,9 +4568,26 @@ function SettingsModal(props: {
 
 /* ---------------- Confirmar saída no meio da partida ---------------- */
 
-function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+function ConfirmLeaveModal(props: {
+  spectating: boolean;
+  otherHumans: number;
+  isHost: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const solo = props.otherHumans === 0;
   return (
     <Modal title={props.spectating ? "Parar de assistir?" : "Sair da partida?"} onClose={props.onCancel} centered>
+      <p className="mb-4 text-base font-semibold leading-snug">
+        {props.spectating
+          ? solo
+            ? "Você é o único jogador real aqui: ao sair, a sala é encerrada e apagada na hora."
+            : "A partida continua com os demais jogadores."
+          : solo
+            ? "Você está jogando só com robôs: ao sair, a partida encerra na hora e a sala é apagada."
+            : `Tem jogador real na mesa: a partida continua pros demais e um robô assume o seu lugar.${props.isHost ? " O comando da sala passa pra outro jogador." : ""} A sala só fecha quando todos os jogadores saírem.`}
+      </p>
       <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
         <button
           type="button"
@@ -4559,7 +4617,7 @@ function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel
 
 function RulesModal({ onClose }: { onClose: () => void }) {
   const rules: [string, string][] = [
-    ["Suas cartas", "Sua mão fica organizada sozinha, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. O valor da carta em foco aparece bem grande em cima dela; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a moeda dourada com contorno preto no nome e tinge a mesa com a cor dele."],
+    ["Suas cartas", "Sua mão fica organizada sozinha em leque meio circular — mesmo com muitas cartas —, agrupada por naipe e ordenada por valor, com os coringas no fim. Na sua vez, as cartas jogáveis ficam acesas e o resto apaga. O valor da carta em foco aparece bem grande em cima dela; arraste uma carta jogável até a mesa (dedo ou mouse) e solte para jogar — ou toque nela. Carta comprada entra virando na mão. Quem está no topo dos pontos ganha a moeda dourada com contorno preto no nome e tinge a mesa com a cor dele."],
     ["A mesa", "De 2 a 6 jogadores, com 2, 3 ou 4 baralhos completos misturados (cada baralho tem 52 cartas + 2 coringas). Todo mundo começa com 3 cartas."],
     ["A vaza", "Quem abre a rodada joga qualquer carta e define o naipe. Os outros são obrigados a jogar carta do mesmo naipe. A maior carta do naipe vence a vaza e leva todas as cartas jogadas. Quem venceu abre a próxima rodada."],
     ["Pontuação", "Não conta o número de vazas vencidas, e sim os pontos: cada carta vale 1 ponto. Ganhou uma vaza de 4 cartas? Soma 4 pontos. Levar o pote acumulado de um empate soma todas as cartas dele também. Recolher a vaza vale 1 ponto por carta, e as cartas que sobrarem nas mãos no fim também viram 1 ponto cada pro dono. Vence quem somar mais pontos."],
@@ -4579,6 +4637,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Modo Sobrevivência", "Aqui zerar a mão NÃO encerra a partida: enquanto houver baralho, a compra pós-vaza refaz sua mão. Quando o baralho acaba e você fica sem cartas, está fora e só assiste. Vence quem ficar por último com cartas na mão — o pote pendente fica com o sobrevivente. Se todos zerarem juntos na mesma vaza, a coroa é decidida nos pontos do monte."],
     ["Modo Campeonato da sala", "5 partidas seguidas na mesma sala, regras clássicas, com os pontos de cada partida acumulando numa tabela (vitórias também contam). Quem tiver mais pontos acumulados depois da 5ª partida é o campeão da sala; se o criador da sala escolher Campeonato de novo na revanche, começa um campeonato novo, com a tabela zerada (ele também pode trocar o modo da revanche). O dono pode zerar a tabela no lobby."],
     ["Convidar e reconectar", "No lobby (e tocando no código da sala na mesa) o botão Compartilhar sala manda link + código — pelo WhatsApp, por exemplo. Quem abre o link já cai na tela inicial com o código preenchido. Se a internet cair ou a aba fechar, reabra o jogo no mesmo aparelho: você volta pra mesma cadeira, com a mesma mão, e um aviso discreto mostra enquanto reconecta."],
+    ["Sair da sala", "Jogando só com robôs, sair encerra a partida na hora e a sala é apagada — nada fica guardado à toa. Com jogadores reais na mesa, a partida continua pros demais mesmo se quem criou a sala sair ou cair: o lugar de quem saiu vira robô, o comando da sala passa pra outro jogador, e a sala só fecha e é apagada quando todos os jogadores reais saírem. Vale no lobby, no meio da partida e na tela de revanche. Sala abandonada sem ninguém voltar também é apagada sozinha depois de um dia."],
     ["Estilo, ajuda e acessibilidade", "São dois estilos visuais — Pop (quadrinhos) e Nanquim (gravura em tinta e papel) — e as cartas, o verso, a logo e a taça trocam junto com o estilo. Passe sobre um estilo para pré-visualizar a tela inteira nele e toque para aplicar. Na partida, tudo de configuração fica reunido na engrenagem no topo da mesa: placar e histórico, estilo, som, tamanho da fonte (normal, grande ou muito grande — só as letras crescem, as cartas não), contraste reforçado com todas as letras em negrito máximo com contorno, modo noturno de leitura (a interface fica meio amarelada e suave, como no celular, e as cartas continuam com a cor normal), ajuda do que dá pra fazer agora, compartilhar a sala e sair. Os ajustes ficam guardados no aparelho. Sair no meio da partida pede confirmação, pra ninguém sair sem querer."],
     ["Teclado e controle", "Nos menus principais (início, lobby, fim de partida e janelas), as setas do teclado e o D-pad/analógico do controle movem um foco bem visível; Enter ou o botão A confirma, Esc ou o botão B volta."],
   ];
@@ -4713,7 +4772,7 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
                     <CardFace card={play.card} />
                   </SizedCard>
                   <figcaption
-                    className="max-w-[60px] truncate text-[11px] font-black"
+                    className="whitespace-nowrap text-[11px] font-black"
                     style={{ color: play.playerId === room.lastTrick?.winnerId ? "var(--danger)" : "var(--muted)" }}
                   >
                     {p?.name}

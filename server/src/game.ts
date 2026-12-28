@@ -332,8 +332,8 @@ function setTurn(state: GameState, playerId: string | null): void {
 }
 
 export const BOT_NAMES = [
-  "Barão", "Duquesa", "Cavaleiro", "Rainha", "Bobo da Corte",
-  "Alquimista", "Capitão", "Maga", "Trovador", "Guardião",
+  "Barão", "Duquesa", "Cavaleiro", "Rainha", "Bobo",
+  "Princesa", "Capitão", "Maga", "Trovador", "Guardião",
 ];
 
 export function randId(len = 10): string {
