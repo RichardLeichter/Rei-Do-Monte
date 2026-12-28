@@ -243,26 +243,52 @@ a:focus-visible {
 }
 
 @keyframes card-in {
-  0% { transform: translateY(-14px) scale(0.96); opacity: 0; }
-  100% { transform: translateY(0) rotate(0deg) scale(1); opacity: 1; }
+  0% { transform: translate3d(0, -16px, 0) rotate(-2deg) scale(0.94); opacity: 0; }
+  60% { opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); opacity: 1; }
 }
 @keyframes deal-in {
-  0% { transform: translateY(14px) scale(0.96); opacity: 0; }
-  100% { transform: translateY(0) rotate(0deg) scale(1); opacity: 1; }
+  0% { transform: translate3d(0, 16px, 0) rotate(2deg) scale(0.94); opacity: 0; }
+  60% { opacity: 1; }
+  100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); opacity: 1; }
 }
+/* Maior carta da vaza: sobe e desce de leve; o anel amarelo é um
+   pseudo-elemento que pulsa em opacidade/escala (sem repintar sombra). */
 @keyframes winning-pulse {
-  0%, 100% { box-shadow: 0 0 0 3px var(--accent); transform: translateY(0) scale(1); }
-  50% { box-shadow: 0 0 0 5px var(--accent), 0 0 14px 2px var(--accent); transform: translateY(-3px) scale(1.03); }
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(0, -4px, 0) scale(1.035); }
 }
-.anim-winning { animation: winning-pulse 1.1s ease-in-out infinite; }
+.anim-winning {
+  position: relative;
+  animation: winning-pulse 1.15s ease-in-out infinite;
+}
+.anim-winning::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 3px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
+  animation: winning-ring 1.15s ease-in-out infinite;
+}
+@keyframes winning-ring {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.045); }
+}
 
 @keyframes pop-in {
-  0% { transform: translateY(10px) scale(0.97); opacity: 0; }
-  100% { transform: translateY(0) scale(1); opacity: 1; }
+  0% { transform: translate3d(0, 10px, 0) scale(0.96); opacity: 0; }
+  100% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
 }
-.anim-card-in { animation: card-in 0.16s ease-out both; }
-.anim-deal-in { animation: deal-in 0.18s ease-out both; }
-.anim-pop-in { animation: pop-in 0.14s ease-out both; }
+.anim-card-in { animation: card-in 0.3s cubic-bezier(0.22, 1.25, 0.36, 1) both; }
+.anim-deal-in { animation: deal-in 0.32s cubic-bezier(0.22, 1.25, 0.36, 1) both; }
+.anim-pop-in { animation: pop-in 0.22s cubic-bezier(0.22, 1.3, 0.36, 1) both; }
+/* Tom da cor do líder na mesa: entra em fade de opacidade. */
+@keyframes tint-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.anim-tint-in { animation: tint-in 0.7s ease both; }
 
 /* Carta comprada virando ao entrar na mão: verso -> frente em 3D */
 .flip3d {
@@ -289,19 +315,21 @@ a:focus-visible {
 
 /* Chip do vencedor pulando quando a vaza chega nele */
 @keyframes seat-pop {
-  0% { transform: scale(1); }
-  40% { transform: scale(1.14); }
-  100% { transform: scale(1); }
+  0% { transform: scale(1) rotate(0deg); }
+  35% { transform: scale(1.22) rotate(-4deg); }
+  65% { transform: scale(1.08) rotate(3deg); }
+  100% { transform: scale(1) rotate(0deg); }
 }
-.anim-seat-pop { animation: seat-pop 0.5s ease-out 0.35s both; }
+.anim-seat-pop { animation: seat-pop 0.55s cubic-bezier(0.22, 1.3, 0.36, 1) 0.4s both; }
 
 /* "+N pts" subindo do chip do vencedor */
 @keyframes pts-rise {
-  0% { transform: translate(-50%, 0) scale(0.8); opacity: 0; }
-  25% { transform: translate(-50%, -14px) scale(1.08); opacity: 1; }
-  100% { transform: translate(-50%, -38px) scale(1); opacity: 0; }
+  0% { transform: translate3d(-50%, 0, 0) scale(0.75); opacity: 0; }
+  22% { transform: translate3d(-50%, -16px, 0) scale(1.12); opacity: 1; }
+  45% { transform: translate3d(-50%, -24px, 0) scale(1); opacity: 1; }
+  100% { transform: translate3d(-50%, -44px, 0) scale(0.98); opacity: 0; }
 }
-.anim-pts-rise { animation: pts-rise 0.9s ease-out 0.3s both; }
+.anim-pts-rise { animation: pts-rise 1s cubic-bezier(0.22, 1, 0.36, 1) 0.35s both; }
 
 /* Pote grande chamando atenção na mesa */
 @keyframes pot-alert {
@@ -390,10 +418,13 @@ a:focus-visible {
   animation: tut-arrow-bounce 0.7s ease-in-out infinite;
 }
 @keyframes tut-highlight-pulse {
-  0%, 100% { box-shadow: 0 0 0 3px var(--accent), 0 0 10px 1px var(--accent); }
-  50% { box-shadow: 0 0 0 5px var(--accent), 0 0 18px 4px var(--accent); }
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.045); }
 }
-.tut-highlight { animation: tut-highlight-pulse 1s ease-in-out infinite; }
+.tut-highlight {
+  box-shadow: 0 0 0 3px var(--accent), 0 0 12px 1px var(--accent);
+  animation: tut-highlight-pulse 1s ease-in-out infinite;
+}
 @keyframes tut-shake-x {
   0%, 100% { transform: translateX(0); }
   25% { transform: translateX(-5px); }
@@ -429,14 +460,16 @@ a:focus-visible {
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
+  contain: strict;
 }
 .living-rays {
   position: absolute;
   left: 50%;
-  top: -55vmax;
-  width: 130vmax;
-  height: 130vmax;
-  margin-left: -65vmax;
+  top: -46vmax;
+  width: 108vmax;
+  height: 108vmax;
+  margin-left: -54vmax;
+  will-change: transform;
   border-radius: 50%;
   background: repeating-conic-gradient(
     from 0deg,
@@ -462,6 +495,7 @@ a:focus-visible {
     92px -8px 0 -14px rgba(255, 255, 255, 0.16),
     -38px -12px 0 -16px rgba(255, 255, 255, 0.14);
   animation: living-cloud-drift 95s ease-in-out infinite alternate;
+  will-change: translate;
 }
 .cloud-a { left: -60px; top: 9%; animation-duration: 105s; }
 .cloud-b { right: -80px; top: 22%; transform: scale(0.72); animation-duration: 125s; animation-delay: -40s; }
@@ -514,7 +548,6 @@ a:focus-visible {
 }
 .hero-fan .hero-card > div {
   animation: hero-float 4.6s ease-in-out infinite;
-  will-change: transform;
 }
 .hero-fan .hero-card:nth-child(1) > div { animation-duration: 5.4s; animation-delay: -1.2s; }
 .hero-fan .hero-card:nth-child(2) > div { animation-duration: 4.2s; animation-delay: -2.6s; }
@@ -591,33 +624,28 @@ a:focus-visible {
   0% {
     transform: translate(-50%, -50%) perspective(700px) rotateY(82deg) rotate(-7deg) scale(0.8);
     opacity: 0;
-    filter: brightness(1.7) drop-shadow(0 0 22px var(--deck-bolt));
   }
   45% { opacity: 0.42; }
   72% {
     transform: translate(-50%, -50%) perspective(700px) rotateY(-4deg) rotate(1deg) scale(1.035);
-    filter: brightness(1.25) drop-shadow(0 0 14px var(--deck-bolt));
   }
   100% {
     transform: translate(-50%, -50%) perspective(700px) rotateY(0deg) rotate(0deg) scale(1);
     opacity: 0.34;
-    filter: brightness(1) drop-shadow(0 0 0 transparent);
   }
 }
-.anim-suit-in { animation: suit-in 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both; }
+.anim-suit-in { animation: suit-in 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both; will-change: transform, opacity; }
 @keyframes suit-out {
   0% {
     transform: translate(-50%, -50%) perspective(700px) rotateY(0deg) rotate(0deg) scale(1);
     opacity: 0.34;
-    filter: brightness(1);
   }
   100% {
     transform: translate(-50%, -50%) perspective(700px) rotateY(-82deg) rotate(7deg) scale(0.84);
     opacity: 0;
-    filter: brightness(1.45) drop-shadow(0 0 18px var(--deck-bolt));
   }
 }
-.anim-suit-out { animation: suit-out 0.42s cubic-bezier(0.55, 0, 0.35, 1) both; }
+.anim-suit-out { animation: suit-out 0.42s cubic-bezier(0.55, 0, 0.35, 1) both; will-change: transform, opacity; }
 
 /* ---------- Acessibilidade ---------- */
 /* Fonte maior: SÓ as letras crescem. Nada de escalar o rem da página
@@ -662,8 +690,9 @@ a:focus-visible {
 [data-font="muito-grande"] .text-\[12px\] { font-size: 16.5px; }
 [data-font="muito-grande"] .text-\[13px\] { font-size: 18px; }
 [data-font="muito-grande"] .text-\[15px\] { font-size: 20px; }
-/* Nome no chip do jogador: sem teto de largura — a box cresce com a
-   fonte e nada corta (nome tem até 9 letras). */
+/* Bolinha do jogador: tamanho fixo (.seat-ball no fim do arquivo) —
+   com fonte maior ela cresce junto, mas nunca muda durante a partida
+   por causa da moeda, da vez ou do estado. */
 
 /* ---------- Modo noturno/leitura: SÓ a interface amarela ----------
    Nada de véu/filtro sobre o jogo inteiro (isso amarelava as cartas
@@ -843,7 +872,9 @@ a:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .anim-screen-in, .anim-suit-in, .anim-suit-out { animation: none; }
+  .anim-screen-in, .anim-suit-in, .anim-suit-out, .anim-tint-in,
+  .anim-winning, .anim-winning::after { animation: none; }
+  .seat-ball { transition: none; }
   .anim-suit-out { display: none; }
 }
 
@@ -929,4 +960,170 @@ body {
 }
 .modal-scroll * {
   touch-action: pan-y;
+}
+
+/* ---------- Bolinha do jogador: tamanho fixo ----------
+   Nome virou bolinha: letra na cor escolhida, moeda no líder. Mesmo
+   tamanho pra todo mundo, em qualquer estado (vez, passou, moeda,
+   dupla) — a fileira e a mesa nunca se mexem. Fonte maior = bolinha
+   um pouco maior, sem mudar durante a partida. */
+.seat-ball {
+  width: 48px;
+  height: 48px;
+}
+@media (min-width: 640px) {
+  .seat-ball { width: 56px; height: 56px; }
+}
+@media (min-width: 1024px) {
+  .seat-ball { width: 64px; height: 64px; }
+}
+[data-font="grande"] .seat-ball { width: 54px; height: 54px; }
+[data-font="muito-grande"] .seat-ball { width: 60px; height: 60px; }
+@media (min-width: 640px) {
+  [data-font="grande"] .seat-ball { width: 62px; height: 62px; }
+  [data-font="muito-grande"] .seat-ball { width: 68px; height: 68px; }
+}
+@media (min-width: 1024px) {
+  [data-font="grande"] .seat-ball { width: 70px; height: 70px; }
+  [data-font="muito-grande"] .seat-ball { width: 76px; height: 76px; }
+}
+
+/* ---------- Liquid glass: placar e cronômetro ----------
+   Vidro translúcido sobre a mesa: fundo borrado e saturado, brilho
+   especular na borda de cima, sombra macia — a mesa aparece através
+   e o placar para de pesar no canto. Um pouco de vidro, sem virar
+   outro jogo: a tinta continua nas bolinhas, moedas e letras. */
+.glass-panel {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.62),
+    rgba(255, 255, 255, 0.34) 46%,
+    rgba(178, 226, 255, 0.42)
+  );
+  -webkit-backdrop-filter: blur(12px) saturate(1.7);
+  backdrop-filter: blur(12px) saturate(1.7);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.3),
+    inset 1px 0 0 rgba(255, 255, 255, 0.45),
+    0 10px 26px rgba(4, 42, 72, 0.28);
+  color: #0e2432;
+}
+/* Linha de quem está jogando agora, acesa dentro do vidro. */
+.glass-row-turn {
+  background: rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 4px rgba(4, 42, 72, 0.18);
+}
+/* Líder do placar em destaque na própria linha (dourado), sem moeda:
+   a moeda fica só na bolinha do jogador. Se o líder também está na
+   vez, o dourado fica e o contorno de tinta marca a vez. */
+.glass-row-leader {
+  background: linear-gradient(90deg, rgba(255, 210, 31, 0.78), rgba(255, 210, 31, 0.42));
+  box-shadow: inset 0 0 0 1.5px rgba(20, 20, 20, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+.glass-row-leader.glass-row-turn {
+  background: linear-gradient(90deg, rgba(255, 210, 31, 0.9), rgba(255, 210, 31, 0.55));
+  box-shadow: inset 0 0 0 2px var(--ink-line), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+[data-night="on"] .glass-row-leader {
+  background: linear-gradient(90deg, rgba(227, 172, 51, 0.72), rgba(227, 172, 51, 0.4));
+}
+/* Nanquim: vidro de papel sobre a mesa de tinta. */
+[data-theme="nanquim"] .glass-panel {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 253, 246, 0.66),
+    rgba(255, 253, 246, 0.4) 46%,
+    rgba(232, 224, 200, 0.48)
+  );
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.3),
+    0 10px 26px rgba(0, 0, 0, 0.4);
+  color: #171410;
+}
+/* Noturno: o vidro amarela junto com a interface. */
+[data-night="on"] .glass-panel {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 239, 201, 0.66),
+    rgba(255, 239, 201, 0.4) 46%,
+    rgba(240, 205, 140, 0.46)
+  );
+  color: #2b2113;
+}
+/* Contraste reforçado: vidro vira sólido, letra máxima, borda de tinta. */
+[data-contrast="high"] .glass-panel {
+  background: #ffffff;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 2.5px solid #000000;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.85);
+  color: #000000;
+}
+[data-contrast="high"] .glass-row-turn {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1.5px #000000;
+}
+[data-contrast="high"] .glass-row-leader {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 2px #000000;
+}
+[data-night="on"][data-contrast="high"] .glass-panel {
+  background: #fff3d0;
+}
+/* Sem suporte a blur ou com transparência reduzida: fundo firme. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-panel { background: rgba(255, 255, 255, 0.92); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-panel {
+    background: rgba(255, 255, 255, 0.95);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Cápsula de segundos do cronômetro: mesmo vidro, borda de tinta pra
+   não sumir sobre a mesa; no fim fica vermelha e pulsa de leve. */
+.timer-pill {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.5));
+  -webkit-backdrop-filter: blur(8px) saturate(1.6);
+  backdrop-filter: blur(8px) saturate(1.6);
+  border: 2px solid var(--ink-line);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 3px 8px rgba(4, 42, 72, 0.3);
+  color: #141414;
+}
+.timer-pill-urgent {
+  background: var(--danger);
+  color: #ffffff;
+  animation: timer-urgent-pulse 0.55s ease-in-out infinite alternate;
+}
+@keyframes timer-urgent-pulse {
+  from { transform: translateX(-50%) scale(1); }
+  to { transform: translateX(-50%) scale(1.14); }
+}
+/* Anel do cronômetro: corre sozinho do ponto fotografado até zerar,
+   na duração exata que faltava pro prazo — contínuo, sem tick. */
+.turn-ring-arc {
+  animation-name: turn-ring-count;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+@keyframes turn-ring-count {
+  from { stroke-dashoffset: var(--ring-from, 0); }
+  to { stroke-dashoffset: 100; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Sem animação, o anel volta a acompanhar os ticks (dashoffset inline). */
+  .turn-ring-arc { animation: none; }
+  .timer-pill-urgent { animation: none; }
+}
+
+/* Celular estreito: bolinha um pouco menor pra fileira de 6 caber
+   inteira, com o anel do cronômetro sem cortar nas bordas. */
+@media (max-width: 380px) {
+  .seat-ball { width: 42px; height: 42px; }
 }

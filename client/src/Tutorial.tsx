@@ -1,8 +1,8 @@
 // Tutorial jogável de ~1 minuto: partida guiada curta contra o Barão,
 // ensinando na prática seguir o naipe, abrir a vaza, comprar até achar
 // (carta obrigatória), coringa opcional (escolha de verdade), empate
-// com pote e a recolhida nova (1ª pra mão com pontinho dourado, 2ª
-// vira ponto de quem recolheu por último). Pouco texto, seta e destaque
+// com pote e a recolhida (cartas pra mão com pontinho dourado, nunca
+// ponto — nem recolhendo de novo). Pouco texto, seta e destaque
 // na carta/ação certa, pular a qualquer hora. É treino local: não cria
 // sala, não toca no servidor e usa só os sons que já existem no jogo.
 import { useEffect, useRef, useState } from "react";
@@ -32,7 +32,7 @@ const LESSONS = [
   "Empate e pote",
   "Leve o pote",
   "Recolhida: pra mão",
-  "Recolhida: ponto",
+  "Recolhida: sem ponto",
 ];
 
 interface Scene {
@@ -115,7 +115,7 @@ export function Tutorial({ onClose }: { onClose: () => void }) {
               ],
               targets: ["tut-10s"],
               deck: 12,
-              instruction: "Achou o 10♠: a carta comprada é obrigatória. Toque nela.",
+              instruction: "Achou o 10♠: a carta comprada é a da vez. Toque nela.",
               wrongHint: "A carta que você achou comprando tem que ser jogada.",
             }
           : {
@@ -273,7 +273,7 @@ export function Tutorial({ onClose }: { onClose: () => void }) {
         break;
       case 6:
         later(() => sfx.collect(), 420);
-        finish("Barão sem espadas e sem monte: passou e recolheu. Na 1ª recolhida a carta vai pra mão dele, com pontinho dourado — sem ponto ainda.");
+        finish("Barão sem espadas e sem monte: recolheu a carta pra mão dele, com pontinho dourado — recolher não dá ponto.");
         break;
       default:
         break;
@@ -294,9 +294,9 @@ export function Tutorial({ onClose }: { onClose: () => void }) {
 
   const tapPass = () => {
     if (!awaitingPass) return;
-    setScoreYou((v) => v + 1);
-    sfx.trickWin();
-    finish("2ª recolhida: a carta do pontinho vira ponto de quem recolheu por último. +1 pra você!");
+    // Recolher de novo continua sem ponto: placar não mexe.
+    sfx.collect();
+    finish("Recolheu de novo e continua sem ponto: a carta do pontinho sai de jogo. Ponto só vencendo vaza!");
   };
 
   const advance = () => {
@@ -381,7 +381,7 @@ export function Tutorial({ onClose }: { onClose: () => void }) {
             Você {scoreYou} × {scoreBot} Barão
           </p>
           <ul className="flex max-w-[440px] flex-wrap justify-center gap-1.5" aria-label="Resumo do que você aprendeu">
-            {["Siga o naipe", "Compre até achar", "Coringa opcional", "Empate vira pote", "Recolhida: mão, depois ponto"].map(
+            {["Siga o naipe", "Compre até achar", "Coringa opcional", "Empate vira pote", "Recolhida não dá ponto"].map(
               (line) => (
                 <li key={line} className="comic-chip rounded-full px-3 py-1 text-[13px] font-black">
                   {line}

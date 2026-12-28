@@ -3,7 +3,7 @@
 // aprovadas, com o valor e o naipe desenhados nítidos por cima num chip
 // de canto (legível em qualquer tamanho e sempre o naipe certo da carta).
 // Só os números são desenhados em código na paleta do estilo.
-import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useContext, type CSSProperties, type ReactNode } from "react";
 import popValete from "./assets/cards/pop-valete.webp";
 import popRainha from "./assets/cards/pop-rainha.webp";
 import popRei from "./assets/cards/pop-rei.webp";
@@ -101,7 +101,7 @@ export interface CardData {
   id: string;
   suit: Suit | null;
   rank: number;
-  /** Já recolhida uma vez: pontinho dourado; recolher de novo vira ponto. */
+  /** Carta recolhida: pontinho dourado. Recolher nunca dá ponto; na mão no fechamento vale 0 e recolhida de novo sai de jogo. */
   collectedOnce?: boolean;
 }
 
@@ -238,7 +238,7 @@ function InnerFrame({ light = false }: { light?: boolean }) {
   );
 }
 
-export function CardFace({ card }: { card: CardData }) {
+export const CardFace = memo(function CardFace({ card }: { card: CardData }) {
   const theme = useContext(CardThemeContext);
   const ink = inkColor(card);
   const isJoker = card.suit === null;
@@ -363,9 +363,9 @@ export function CardFace({ card }: { card: CardData }) {
       )}
     </div>
   );
-}
+});
 
-export function CardBack() {
+export const CardBack = memo(function CardBack() {
   const theme = useContext(CardThemeContext);
   return (
     <div
@@ -393,7 +393,7 @@ export function CardBack() {
       />
     </div>
   );
-}
+});
 
 /** Sized wrapper: card scales with its width via container-query units. */
 export function SizedCard({ width, children, style }: { width: number; children: ReactNode; style?: CSSProperties }) {

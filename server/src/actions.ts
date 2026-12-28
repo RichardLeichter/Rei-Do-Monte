@@ -76,7 +76,7 @@ const cardSchema = z.object({
   id: z.string(),
   suit: z.enum(["spades", "hearts", "diamonds", "clubs"]).nullable(),
   rank: z.number(),
-  /** Já recolhida uma vez (voltou pra mão): recolher de novo vira ponto. */
+  /** Já recolhida (voltou pra mão): recolher nunca dá ponto; na mão no fechamento vale 0. */
   collectedOnce: z.boolean().optional(),
 });
 
@@ -115,7 +115,7 @@ const roomViewSchema = z.object({
   potCount: z.number(),
   /** Quem passou nesta vaza (sem o naipe, baralho esgotado). */
   passedIds: z.array(z.string()),
-  /** Quem recolhe a vaza no fim se ninguém depois dele tiver o naipe. */
+  /** Quem recolhe no fim se ninguém depois tiver o naipe (2-3 jogadores ou última vaza; com 4+ recolhe na hora). */
   pendingCollectorId: z.string().nullable(),
   /** Pontos que o pote vale (coringa maluco: coringa no pote vale 2). */
   potPoints: z.number(),
@@ -287,6 +287,7 @@ async function saveRoom(ctx: Ctx, state: GameState): Promise<void> {
 async function deleteRoomRow(ctx: Ctx, code: string): Promise<void> {
   await ctx.store.remove(code);
 }
+
 
 function viewerKey(ctx: Ctx): string {
   // Identidade pública: id do aparelho guardado no navegador (sem conta).
@@ -671,7 +672,7 @@ export const Actions = {
   }),
 
   drawCard: defineAction({
-    description: "Compra de uma vez até achar o naipe (imediato na sua vez); a carta do naipe fica forçada. Se o baralho esgotar sem o naipe, passe a vaza: ela continua até todos jogarem e você só recolhe (pra mão na 1ª vez, ponto na 2ª) se ninguém depois tiver o naipe. Retry seguro.",
+    description: "Compra de uma vez até achar o naipe (imediato na sua vez); a carta do naipe fica forçada. Se o baralho esgotar sem o naipe: com 4+ jogadores recolha as cartas da mesa na hora pra mão, sem ponto, e abra outra vaza; com 2-3 (ou na última vaza) passe e só recolha se ninguém depois tiver o naipe. Retry seguro.",
     request: z.object({ code: codeSchema, token: tokenSchema, actionId: z.string().max(64).optional() }),
     response: z.object({
       ok: z.boolean(),
@@ -722,7 +723,7 @@ export const Actions = {
   }),
 
   collectTrick: defineAction({
-    description: "Baralho esgotado e sem o naipe na vez: passa a vaza, que continua até todos jogarem — se alguém depois tiver o naipe, a maior carta fica com a vaza; se ninguém mais tiver, quem passou primeiro recolhe as cartas e o pote: carta recolhida pela 1ª vez vai pra mão dele (só joga na próxima vaza, conta como mão), carta já recolhida antes vira ponto de quem recolheu por último, com 2 ou 3+ jogadores. Sendo o último a jogar, recolhe na hora; se alguém já zerou a mão nesta vaza, a recolhida encerra a partida.",
+    description: "Baralho esgotado e sem o naipe na vez: recolher NUNCA dá ponto — as cartas da vaza e do pote vão pra mão de quem recolheu (pontinho dourado; na mão no fechamento valem 0; carta já recolhida antes sai de jogo, também sem ponto). Com 4+ jogadores recolhe na hora, mesmo sem a rodada ter passado por todos, e abre outra vaza pra ninguém ficar sem jogar. Com 2-3 jogadores (ou na última vaza) passa a vez: se alguém depois tiver o naipe, a maior carta fica com a vaza; se ninguém mais tiver, quem passou primeiro recolhe. Coringa pode ser gasto em vez disso.",
     request: z.object({ code: codeSchema, token: tokenSchema, actionId: z.string().max(64).optional() }),
     response: z.object({ ok: z.boolean(), error: z.string().nullable(), room: roomViewSchema.nullable() }),
     async handler(ctx, args) {

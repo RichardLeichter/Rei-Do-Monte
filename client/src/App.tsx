@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import {
@@ -538,12 +538,12 @@ export function App() {
     onSuccess: (r) => {
       // Passou a vaza (ainda tem gente pra jogar): quem toca o R é o
       // efeito de troca de vez, uma vez só — aqui não chama de novo.
-      // Recolheu de verdade: som de levar a vaza (ou de outro recolher).
+      // Recolheu de verdade (na hora com 4+, ou no fim com 2-3): som
+      // de recolher, nunca o de vitória — recolher não dá ponto.
       if (!r.ok) sfx.invalid();
       else if (r.room?.pendingCollectorId) {
         /* troca de vez: R pelo efeito abaixo */
-      } else if (r.room?.lastTrick?.winnerId && r.room.lastTrick.winnerId !== r.room.you.playerId) sfx.collect();
-      else sfx.trickWin();
+      } else sfx.collect();
       okOrToast(r);
     },
     onError: mutationError,
@@ -566,14 +566,31 @@ export function App() {
       tickInFlight.current = true;
       tickMutate();
     };
+    // Se o tick se perder (rede caiu bem na hora, reconectando), ele
+    // tenta de novo a cada 1,2s até a mesa mudar de versão/vez: quem
+    // não jogou tem a carta da vez jogada automaticamente pelo
+    // servidor e a partida nunca fica travada esperando um pedido só.
+    let retry: number | undefined;
+    const fireAndRetry = () => {
+      fire();
+      retry = window.setInterval(fire, 1200);
+    };
     if (turnIsBot) {
-      const t = window.setTimeout(fire, 180);
-      return () => window.clearTimeout(t);
+      const t = window.setTimeout(fireAndRetry, 180);
+      return () => {
+        window.clearTimeout(t);
+        window.clearInterval(retry);
+      };
     }
     if (deadlineAt !== null) {
-      const wait = Math.max(0, deadlineAt - Date.now()) + 60;
-      const t = window.setTimeout(fire, wait);
-      return () => window.clearTimeout(t);
+      // Prazo e "agora" os dois do servidor: o relógio do aparelho
+      // (adiantado/atrasado) não adianta nem atrasa o fim da vez.
+      const wait = Math.max(0, deadlineAt - room.serverNow) + 60;
+      const t = window.setTimeout(fireAndRetry, wait);
+      return () => {
+        window.clearTimeout(t);
+        window.clearInterval(retry);
+      };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turnIsBot, deadlineAt, room?.version, room?.status]);
@@ -2017,7 +2034,7 @@ function Lobby(props: {
           {room.players.map((p, idx) => (
             <li
               key={p.id}
-              className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-2xl px-2.5 py-2.5 min-[420px]:gap-3 min-[420px]:px-3"
+              className="flex min-h-[60px] min-w-0 flex-nowrap items-center gap-x-2.5 rounded-2xl px-2.5 py-2.5 min-[420px]:gap-3 min-[420px]:px-3"
               style={{
                 border: "2.5px solid var(--ink-line)",
                 background: "#ffffff",
@@ -2205,16 +2222,16 @@ function avatarColor(player: Player): string {
   return colorMeta(player.color).hex;
 }
 
-function Avatar({ player, size }: { player: Player; size: number }) {
+function Avatar({ player, size, fill }: { player: Player; size: number; fill?: boolean }) {
   const meta = colorMeta(player.color);
   return (
     <span
       aria-hidden
       className="font-display flex shrink-0 items-center justify-center rounded-full"
       style={{
-        width: size,
-        height: size,
-        fontSize: size * 0.42,
+        width: fill ? "100%" : size,
+        height: fill ? "100%" : size,
+        fontSize: fill ? "1.35rem" : size * 0.42,
         background: meta.hex,
         color: meta.ink,
         border: "2.5px solid var(--ink-line)",
@@ -2271,12 +2288,14 @@ function Table(props: {
   const soleLeader = leaders.length === 1 ? leaders[0] : undefined;
   const myTeamTotal = me && (me.team === 0 || me.team === 1) ? teamTotals[me.team] : null;
 
-  const suitOrder: Record<string, number> = { spades: 0, hearts: 1, diamonds: 2, clubs: 3 };
-  const hand = [...room.you.hand].sort((a, b) => {
-    const sa = a.suit === null ? 4 : (suitOrder[a.suit] ?? 0);
-    const sb = b.suit === null ? 4 : (suitOrder[b.suit] ?? 0);
-    return sa - sb || a.rank - b.rank;
-  });
+  const hand = useMemo(() => {
+    const suitOrder: Record<string, number> = { spades: 0, hearts: 1, diamonds: 2, clubs: 3 };
+    return [...room.you.hand].sort((a, b) => {
+      const sa = a.suit === null ? 4 : (suitOrder[a.suit] ?? 0);
+      const sb = b.suit === null ? 4 : (suitOrder[b.suit] ?? 0);
+      return sa - sb || a.rank - b.rank;
+    });
+  }, [room.you.hand]);
 
   // Sem faixa de instrução na tela: o jogo é intuitivo e o texto só
   // ocupava espaço — a explicação contextual vive no botão de ajuda.
@@ -2298,7 +2317,6 @@ function Table(props: {
       ? Math.max(0, room.turnDeadlineAt - (now + clockOffset.current))
       : null;
   const remainingS = remainingMs === null ? null : Math.min(room.turnMs / 1000, Math.ceil(remainingMs / 1000));
-  const timePct = remainingMs === null ? 0 : Math.min(100, (remainingMs / room.turnMs) * 100);
   const urgent =
     remainingMs !== null && remainingMs < (room.turnMs <= 7000 ? 3000 : 5000);
   // Timer é só visual: nenhum som de relógio, tic-tac ou sino.
@@ -2331,6 +2349,11 @@ function Table(props: {
   const pendingCollector = room.pendingCollectorId
     ? room.players.find((x) => x.id === room.pendingCollectorId)
     : undefined;
+  // Com 4+ jogadores na partida, sem naipe e sem baralho recolhe NA
+  // HORA e abre outra vaza pra todos jogarem; com 2-3 (ou na última
+  // vaza) passa e a rodada termina. Recolher nunca dá ponto.
+  const activeCount = room.players.filter((x) => !x.spectating).length;
+  const collectNow = activeCount >= 4 && !finalTrick;
   // Quantos ainda devem carta nesta vaza depois de mim (pra saber se
   // passar continua a vaza ou se recolho na hora, sendo o último).
   const owingAfterMe = room.players.filter(
@@ -2374,12 +2397,13 @@ function Table(props: {
   const trickCardEls = useRef(new Map<string, HTMLElement>());
   const trickRects = useRef(new Map<string, { x: number; y: number; w: number }>());
   // Guarda onde cada carta da vaza está na tela, pra voar dali quando resolver.
+  const trickMeasureKey = room.trick.map((t) => t.card.id).join(",");
   useLayoutEffect(() => {
     for (const [id, el] of trickCardEls.current) {
       const r = el.getBoundingClientRect();
       if (r.width > 0) trickRects.current.set(id, { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width });
     }
-  });
+  }, [trickMeasureKey]);
   interface FlyCard {
     key: string;
     card: CardData | null; // null = verso (carta do pote acumulado)
@@ -2462,11 +2486,9 @@ function Table(props: {
             x: to.x,
             y: to.y - 6,
             text: lt.collected
-              ? lt.toHandCount > 0 && lt.potCards > 0
-                ? `+${lt.potCards} pts · ${lt.toHandCount} pra mão`
-                : lt.toHandCount > 0
-                  ? `${lt.toHandCount} pra mão`
-                  : `+${lt.potCards} pts`
+              ? lt.toHandCount > 0
+                ? `${lt.toHandCount} pra mão · sem ponto`
+                : "saiu de jogo · sem ponto"
               : `+${lt.potCards} pts`,
           }
         : null,
@@ -2603,6 +2625,9 @@ function Table(props: {
 
   // Arraste da mão: mesa destaca como alvo enquanto a carta está no ar.
   const [dragState, setDragState] = useState<{ active: boolean; over: boolean }>({ active: false, over: false });
+  const onHandDragChange = useCallback((active: boolean, over: boolean) => {
+    setDragState((prev) => (prev.active === active && prev.over === over ? prev : { active, over }));
+  }, []);
 
   /* ---- Carta dos outros voando até a mesa ----
      Quando um adversário (humano ou robô) joga — inclusive compra
@@ -2666,12 +2691,12 @@ function Table(props: {
     }
     setOppFly((prev) => [...prev.filter((f) => !flies.some((n) => n.key === f.key)), ...flies]);
     setOppFlyActive(false);
-    // Pouso sincronizado: o voo dura 380ms; o som chega com a carta.
-    flies.forEach((f) => sfx.flip(0.3 + f.delay / 1000));
+    // Pouso sincronizado: o voo dura 420ms; o som chega com a carta.
+    flies.forEach((f) => sfx.flip(0.34 + f.delay / 1000));
     requestAnimationFrame(() => requestAnimationFrame(() => setOppFlyActive(true)));
     const t = window.setTimeout(() => {
       setOppFly((prev) => prev.filter((f) => !flies.some((n) => n.key === f.key)));
-    }, 460 + flies.length * 70);
+    }, 500 + flies.length * 70);
     oppFlyTimers.current.push(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trickIdsKey]);
@@ -2712,31 +2737,43 @@ function Table(props: {
         </IconBtn>
       </header>
 
-      {/* jogadores: fileira no celular; em volta da mesa no PC/TV */}
+      {/* jogadores: uma fileira só de bolinhas (letra + cor escolhida,
+          moeda em quem lidera) — o nome inteiro saiu da mesa pra sobrar
+          tela pra vaza e pra mão. No PC/TV, em volta da mesa. */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center justify-center gap-1.5 px-1 pb-1 pt-2 lg:pointer-events-none lg:absolute lg:inset-0 lg:z-30 lg:block lg:p-0">
+      <div className="relative z-20 flex items-center justify-center gap-1.5 px-2 pb-3.5 pt-3 min-[420px]:gap-2.5 sm:gap-3 lg:pointer-events-none lg:absolute lg:inset-0 lg:z-30 lg:block lg:p-0">
         {opponents.map((p, i) => (
           <div key={p.id} className={`shrink-0 lg:absolute ${seatPos[i] ?? ""}`}>
-            <SeatChip
+            <SeatBall
               player={p}
-              room={room}
+              isMe={false}
+              isTurn={room.turnId === p.id && room.status === "playing"}
+              passed={room.passedIds.includes(p.id)}
+              teamMode={room.mode === "duplas"}
               isLeader={isLeaderPlayer(p)}
-              remainingS={remainingS}
-              timePct={timePct}
-              urgent={urgent}
+              remainingS={room.turnId === p.id ? remainingS : null}
+              remainingMs={room.turnId === p.id ? remainingMs : null}
+              turnMs={room.turnMs}
+              deadlineKey={room.turnId === p.id ? `${p.id}:${room.turnDeadlineAt ?? 0}` : ""}
+              urgent={room.turnId === p.id && urgent}
               receiving={trickFly?.winnerId === p.id}
             />
           </div>
         ))}
         {me && (
           <div className="shrink-0 lg:absolute lg:bottom-0 lg:left-1/2 lg:-translate-x-1/2">
-            <SeatChip
+            <SeatBall
               player={me}
-              room={room}
+              isMe
+              isTurn={room.turnId === me.id && room.status === "playing"}
+              passed={room.passedIds.includes(me.id)}
+              teamMode={room.mode === "duplas"}
               isLeader={isLeaderPlayer(me)}
-              remainingS={remainingS}
-              timePct={timePct}
-              urgent={urgent}
+              remainingS={room.turnId === me.id ? remainingS : null}
+              remainingMs={room.turnId === me.id ? remainingMs : null}
+              turnMs={room.turnMs}
+              deadlineKey={room.turnId === me.id ? `${me.id}:${room.turnDeadlineAt ?? 0}` : ""}
+              urgent={room.turnId === me.id && urgent}
               receiving={trickFly?.winnerId === me.id}
             />
           </div>
@@ -2746,7 +2783,7 @@ function Table(props: {
       {/* mesa */}
       <div
         ref={tableRef}
-        className="table-felt relative mx-1 min-h-0 flex-1 overflow-hidden rounded-[1.6rem] lg:mx-28 lg:mb-10 lg:mt-12 xl:mx-36"
+        className="table-felt relative mx-1 min-h-0 flex-1 overflow-hidden rounded-[1.6rem] lg:mx-24 lg:mb-12 lg:mt-14 xl:mx-32"
         style={{
           minHeight: 150,
           boxShadow: dragState.active
@@ -2759,13 +2796,13 @@ function Table(props: {
       >
         {/* moeda viva: a mesa ganha um tom sutil da cor de quem lidera */}
         <div
+          key={soleLeader?.id ?? "sem-lider"}
           aria-hidden
-          className="pointer-events-none absolute inset-0"
+          className="anim-tint-in pointer-events-none absolute inset-0"
           style={{
             background: soleLeader
               ? `radial-gradient(ellipse 90% 65% at 50% 0%, ${avatarColor(soleLeader)}59 0%, transparent 70%)`
               : "transparent",
-            transition: "background 0.8s ease",
           }}
         />
         {dragState.active && (
@@ -2786,7 +2823,7 @@ function Table(props: {
           <span
             role="alert"
             aria-label={`Pote grande: ${potCount} cartas em jogo no empate acumulado. Quem levar a próxima vaza fica com tudo.`}
-            className="anim-pot-alert font-display absolute left-1/2 top-2.5 z-20 whitespace-nowrap rounded-full px-3.5 py-1 text-sm uppercase tracking-wide"
+            className="anim-pot-alert font-display absolute left-1/2 top-2.5 z-20 w-[92%] max-w-[420px] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-center text-sm uppercase tracking-wide"
             style={{
               background: "var(--accent2)",
               color: "#ffffff",
@@ -2802,7 +2839,7 @@ function Table(props: {
           <span
             role="alert"
             aria-label={`Última vaza: ${zeroedPlayer.id === room.you.playerId ? "você zerou" : `${zeroedPlayer.name} zerou`} a mão. Quem ainda deve carta joga, a vaza é resolvida e a partida encerra.`}
-            className="anim-pot-alert font-display absolute left-1/2 top-2.5 z-20 max-w-[92%] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] uppercase tracking-wide sm:text-sm"
+            className="anim-pot-alert font-display absolute left-1/2 top-2.5 z-20 w-[92%] max-w-[420px] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-center text-[13px] uppercase tracking-wide sm:text-sm"
             style={{
               background: "var(--accent)",
               color: "var(--accent-ink)",
@@ -2817,8 +2854,8 @@ function Table(props: {
         {room.status === "playing" && pendingCollector && !finalTrick && !bigPot && !dragState.active && (
           <span
             role="status"
-            aria-label={`${pendingCollector.id === room.you.playerId ? "Você passou" : `${pendingCollector.name} passou`} sem o naipe e o baralho acabou. A vaza continua: se ninguém mais tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, ${pendingCollector.id === room.you.playerId ? "você recolhe" : `${pendingCollector.name} recolhe`} as cartas pra mão (2ª recolhida vira ponto).`}
-            className="font-display absolute left-1/2 top-2.5 z-20 max-w-[92%] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-[13px] uppercase tracking-wide sm:text-sm"
+            aria-label={`${pendingCollector.id === room.you.playerId ? "Você passou" : `${pendingCollector.name} passou`} sem o naipe e o baralho acabou. A vaza continua: se ninguém mais tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, ${pendingCollector.id === room.you.playerId ? "você recolhe" : `${pendingCollector.name} recolhe`} as cartas pra mão, sem ponto.`}
+            className="font-display absolute left-1/2 top-2.5 z-20 w-[92%] max-w-[420px] truncate whitespace-nowrap rounded-full px-3.5 py-1 text-center text-[13px] uppercase tracking-wide sm:text-sm"
             style={{
               background: "#ffffff",
               color: "#141414",
@@ -2903,7 +2940,7 @@ function Table(props: {
         <div className="absolute inset-0 z-[5] flex items-center justify-center px-12 pb-4 pt-4 min-[420px]:px-14">
           {room.trick.length === 0 ? (
             <div className="flex flex-col items-center text-center">
-              {/* Sem moeda no centro: ela fica só no líder/placar/última vaza. */}
+              {/* Sem moeda no centro: ela fica só na bolinha do líder e na última vaza. */}
               <span className="comic-chip font-display rounded-full px-3 py-1 text-sm">
                 {room.status === "finished"
                   ? "Fim da partida"
@@ -2934,7 +2971,6 @@ function Table(props: {
                         width: w,
                         borderRadius: Math.round(w * 0.09),
                         lineHeight: 0,
-                        boxShadow: winning ? "0 0 0 3px var(--accent)" : undefined,
                       }}
                     >
                       <SizedCard width={w}>
@@ -2942,17 +2978,35 @@ function Table(props: {
                       </SizedCard>
                     </div>
                     <figcaption
-                      className="whitespace-nowrap rounded-full px-1.5 py-0.5 text-center font-black leading-tight"
-                      style={{
-                        minWidth: "calc(100% + 10px)",
-                        fontSize: winning && tiedTop ? 9 : 11,
-                        background: winning ? "var(--accent)" : "#ffffff",
-                        color: winning ? "var(--accent-ink)" : "#141414",
-                        border: "2px solid var(--ink-line)",
-                      }}
+                      className="flex items-center justify-center gap-1"
+                      title={p?.id === room.you.playerId ? "Você" : p?.name}
+                      aria-label={`${p?.id === room.you.playerId ? "Você" : p?.name ?? "Jogador"}${winning ? (tiedTop ? ", empatado na maior carta" : ", maior carta da vaza") : ""}`}
                     >
-                      {winning ? (tiedTop ? "empate · " : "1º ") : ""}
-                      {p?.id === room.you.playerId ? "Você" : p?.name}
+                      {p && (
+                        <span
+                          className="rounded-full"
+                          style={
+                            winning
+                              ? { boxShadow: "0 0 0 2.5px var(--accent), 0 0 0 4px var(--ink-line)" }
+                              : undefined
+                          }
+                        >
+                          <Avatar player={p} size={22} />
+                        </span>
+                      )}
+                      {winning && (
+                        <span
+                          aria-hidden
+                          className="font-display rounded-full px-1.5 py-0.5 text-[10px] leading-none"
+                          style={{
+                            background: "var(--accent)",
+                            color: "var(--accent-ink)",
+                            border: "2px solid var(--ink-line)",
+                          }}
+                        >
+                          {tiedTop ? "=" : "1º"}
+                        </span>
+                      )}
                     </figcaption>
                   </figure>
                 );
@@ -2990,42 +3044,46 @@ function Table(props: {
           </div>
         )}
 
-        {/* placar sempre visível no cantinho, sem abrir nada */}
+        {/* placar sempre visível no cantinho, sem abrir nada: vidro
+            translúcido (liquid glass) em duas colunas baixinhas, com o
+            nome inteiro de cada jogador — ocupa pouco da mesa e as
+            cartas da vaza aparecem através dele. Ordem pelos pontos
+            (desce a 1ª coluna, depois a 2ª); o líder fica em destaque
+            na linha dele, sem moeda aqui (a moeda fica só na bolinha). */}
         <div
           aria-label={`Placar: ${scoreRanked
             .map((p) => `${p.id === room.you.playerId ? "Você" : p.name} ${p.pile} pontos`)
             .join(", ")}`}
-          className="absolute bottom-2 left-2 z-10 rounded-xl px-2 py-1.5"
-          style={{
-            background: "rgba(255,255,255,0.94)",
-            color: "#141414",
-            border: "2px solid var(--ink-line)",
-            boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
-            maxWidth: 136,
-          }}
+          className="glass-panel absolute bottom-2 left-2 z-10 w-[min(208px,57%)] rounded-2xl px-2.5 py-1.5 sm:w-[232px]"
         >
-          <div className="font-display text-[9px] uppercase tracking-widest" style={{ color: "var(--muted)" }}>
+          <div className="font-display text-[9px] uppercase leading-[1.5] tracking-widest opacity-70">
             Placar
           </div>
-          <ol>
+          <ol
+            className="grid grid-flow-col grid-cols-2 gap-x-2.5"
+            style={{ gridTemplateRows: `repeat(${Math.max(1, Math.ceil(scoreRanked.length / 2))}, minmax(0, auto))` }}
+          >
             {scoreRanked.map((p) => (
-              <li key={p.id} className="flex items-center gap-1 text-[11px] font-bold leading-[1.35]">
-                <span className="flex w-3.5 shrink-0 justify-center">
-                  {isLeaderPlayer(p) && <CoinMark size={13} />}
-                </span>
+              <li
+                key={p.id}
+                title={`${p.id === room.you.playerId ? "Você" : p.name}${room.mode === "duplas" && p.team !== null ? ` · dupla ${p.team === 0 ? "A" : "B"}` : ""}${isLeaderPlayer(p) ? " · líder nos pontos" : ""}`}
+                className={`flex min-w-0 items-center gap-1 rounded-md px-1 text-[11px] font-black leading-[19px]${isLeaderPlayer(p) ? " glass-row-leader" : ""}${room.turnId === p.id && room.status === "playing" ? " glass-row-turn" : ""}`}
+              >
                 <span
                   aria-hidden
-                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  className="block h-[9px] w-[9px] shrink-0 rounded-full"
                   style={{ background: avatarColor(p), border: "1.5px solid var(--ink-line)" }}
                 />
-                <span className="min-w-0 flex-1 truncate" title={p.name}>
+                <span className="min-w-0 flex-1 truncate">
                   {p.id === room.you.playerId ? "Você" : p.name}
-                  {room.mode === "duplas" && p.team !== null ? ` · ${p.team === 0 ? "A" : "B"}` : ""}
+                  {room.mode === "duplas" && p.team !== null && (
+                    <span aria-hidden className="opacity-60"> {p.team === 0 ? "A" : "B"}</span>
+                  )}
                 </span>
                 <span className="shrink-0 tabular-nums">
                   {p.pile}
                   {room.mode === "campeonato" && (
-                    <span style={{ color: "var(--muted)" }}>
+                    <span className="opacity-60">
                       {" "}
                       ({p.champPoints + (room.status === "finished" ? 0 : p.pile)})
                     </span>
@@ -3044,19 +3102,25 @@ function Table(props: {
               room.lastTrick.tied
                 ? `Vaza anterior empatou na maior carta: pote acumulado com ${room.lastTrick.potCards} cartas em jogo`
                 : room.lastTrick.collected
-                  ? `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você recolheu" : `${lastTrickWinnerAny?.name} recolheu`}${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : ""}${room.lastTrick.potCards > 0 ? ` e somou ${room.lastTrick.potCards} pontos` : ""}`
+                  ? `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você recolheu" : `${lastTrickWinnerAny?.name} recolheu`}${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : " e a carta saiu de jogo"}, sem ponto`
                   : `Vaza anterior: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} ganhou e somou ${room.lastTrick.potCards} pontos`
             }
-            className="absolute bottom-2 right-2 z-10 inline-flex max-w-[62%] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[10px] font-bold leading-tight"
-            style={{ background: "rgba(255,255,255,0.92)", color: "#141414", border: "2px solid var(--ink-line)" }}
+            className="glass-panel absolute bottom-2 right-2 z-10 inline-flex max-w-[38%] items-center gap-1.5 truncate rounded-full py-1 pl-1.5 pr-2.5 text-[11px] font-black leading-tight sm:max-w-[38%]"
           >
-            <CoinMark size={14} />
+            <CoinMark size={15} />
+            {!room.lastTrick.tied && lastTrickWinnerAny && (
+              <span
+                aria-hidden
+                className="h-[9px] w-[9px] shrink-0 rounded-full"
+                style={{ background: avatarColor(lastTrickWinnerAny), border: "1.5px solid var(--ink-line)" }}
+              />
+            )}
             <span className="truncate">
               {room.lastTrick.tied
-                ? `Última vaza: empate — pote de ${room.lastTrick.potCards} cartas`
+                ? `Empate · pote de ${room.lastTrick.potCards}`
                 : room.lastTrick.collected
-                  ? `Última vaza: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} recolheu${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : ""}${room.lastTrick.potCards > 0 ? ` +${room.lastTrick.potCards} pts` : ""}`
-                  : `Última vaza: ${lastTrickWinnerAny?.id === room.you.playerId ? "você" : lastTrickWinnerAny?.name} +${room.lastTrick.potCards} pts`}
+                  ? `${lastTrickWinnerAny?.id === room.you.playerId ? "Você" : lastTrickWinnerAny?.name} recolheu${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount}` : ""} · sem ponto`
+                  : `${lastTrickWinnerAny?.id === room.you.playerId ? "Você" : lastTrickWinnerAny?.name} +${room.lastTrick.potCards} pts`}
             </span>
           </span>
         )}
@@ -3099,14 +3163,16 @@ function Table(props: {
             data-sfx="none"
             onClick={props.onCollect}
             aria-label={
-              owingAfterMe > 0
-                ? `Passar a vez sem o naipe: a vaza continua até todos jogarem. Se alguém depois tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, a maior carta fica com a vaza; se ninguém mais tiver, você recolhe as cartas${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão — carta já recolhida antes vira ponto.`
-                : `Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão — carta já recolhida antes vira ponto${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`
+              collectNow
+                ? `Recolher as cartas da mesa${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão agora, sem ponto, mesmo sem a rodada ter passado por todos — e abrir outra vaza pra todos jogarem.`
+                : owingAfterMe > 0
+                  ? `Passar a vez sem o naipe: a vaza continua até todos jogarem. Se alguém depois tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, a maior carta fica com a vaza; se ninguém mais tiver, você recolhe as cartas${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão, sem ponto.`
+                  : `Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão, sem ponto${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`
             }
             className="comic-btn font-display min-h-[54px] max-w-md flex-[1_1_200px] whitespace-nowrap rounded-xl px-3 py-3 text-center text-[clamp(12px,3.6vw,18px)] uppercase leading-tight tracking-wide"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
-            {owingAfterMe > 0 ? (
+            {!collectNow && owingAfterMe > 0 ? (
               <>Sem o naipe · passar a vez</>
             ) : (
               <>Recolher vaza pra mão</>
@@ -3140,9 +3206,7 @@ function Table(props: {
         onPlay={props.onPlay}
         tableRef={tableRef}
         trickCount={room.trick.length}
-        onDragChange={(active, over) =>
-          setDragState((prev) => (prev.active === active && prev.over === over ? prev : { active, over }))
-        }
+        onDragChange={onHandDragChange}
       />
 
       {room.status === "finished" && finishedShown && (
@@ -3168,12 +3232,14 @@ function Table(props: {
                 width: f.w,
                 lineHeight: 0,
                 transformStyle: "preserve-3d",
-                filter: "drop-shadow(0 8px 10px rgba(10,10,10,0.35))",
+                borderRadius: Math.round(f.w * 0.09),
+                boxShadow: "0 10px 18px rgba(10,10,10,0.35)",
+                willChange: "transform, opacity",
                 transform: oppFlyActive
-                  ? `translate(${f.toX - f.w / 2}px, ${f.toY - (f.w * 1.4) / 2}px) rotate(0deg) rotateY(0deg) scale(1)`
-                  : `translate(${f.fromX - f.w / 2}px, ${f.fromY - (f.w * 1.4) / 2}px) rotate(${f.tilt}deg) rotateY(82deg) scale(0.55)`,
+                  ? `translate3d(${f.toX - f.w / 2}px, ${f.toY - (f.w * 1.4) / 2}px, 0) rotate(0deg) rotateY(0deg) scale(1)`
+                  : `translate3d(${f.fromX - f.w / 2}px, ${f.fromY - (f.w * 1.4) / 2}px, 0) rotate(${f.tilt}deg) rotateY(82deg) scale(0.55)`,
                 opacity: oppFlyActive ? 1 : 0.9,
-                transition: `transform 0.38s cubic-bezier(0.25, 0.75, 0.3, 1) ${f.delay}ms, opacity 0.2s ease ${f.delay}ms`,
+                transition: `transform 0.42s cubic-bezier(0.22, 1, 0.36, 1) ${f.delay}ms, opacity 0.2s ease ${f.delay}ms`,
               }}
             >
               <SizedCard width={f.w}>
@@ -3196,12 +3262,14 @@ function Table(props: {
                 top: 0,
                 width: c.fromW,
                 lineHeight: 0,
-                filter: "drop-shadow(0 6px 8px rgba(10,10,10,0.35))",
+                borderRadius: Math.round(c.fromW * 0.09),
+                boxShadow: "0 8px 16px rgba(10,10,10,0.32)",
+                willChange: "transform, opacity",
                 transform: flyActive
-                  ? `translate(${c.toX - c.fromW / 2}px, ${c.toY - (c.fromW * 1.4) / 2}px) rotate(${c.tilt}deg) scale(0.3)`
-                  : `translate(${c.fromX - c.fromW / 2}px, ${c.fromY - (c.fromW * 1.4) / 2}px) rotate(0deg) scale(1)`,
+                  ? `translate3d(${c.toX - c.fromW / 2}px, ${c.toY - (c.fromW * 1.4) / 2}px, 0) rotate(${c.tilt}deg) scale(0.3)`
+                  : `translate3d(${c.fromX - c.fromW / 2}px, ${c.fromY - (c.fromW * 1.4) / 2}px, 0) rotate(0deg) scale(1)`,
                 opacity: flyActive ? 0.92 : 1,
-                transition: `transform 0.55s cubic-bezier(0.3, 0.7, 0.3, 1) ${c.delay}ms, opacity 0.55s ease ${c.delay}ms`,
+                transition: `transform 0.6s cubic-bezier(0.3, 0.9, 0.3, 1) ${c.delay}ms, opacity 0.6s ease ${c.delay}ms`,
               }}
             >
               <SizedCard width={c.fromW}>{c.card ? <CardFace card={c.card} /> : <CardBack />}</SizedCard>
@@ -3237,12 +3305,14 @@ function Table(props: {
                 top: 0,
                 width: 42,
                 lineHeight: 0,
-                filter: "drop-shadow(0 6px 8px rgba(10,10,10,0.35))",
+                borderRadius: 4,
+                boxShadow: "0 8px 14px rgba(10,10,10,0.3)",
+                willChange: "transform, opacity",
                 transform: dealActive
-                  ? `translate(${c.toX - 21}px, ${c.toY - 29}px) rotate(${c.tilt}deg) scale(0.82)`
-                  : `translate(${dealFly.fromX - 21}px, ${dealFly.fromY - 29}px) rotate(0deg) scale(1)`,
+                  ? `translate3d(${c.toX - 21}px, ${c.toY - 29}px, 0) rotate(${c.tilt}deg) scale(0.82)`
+                  : `translate3d(${dealFly.fromX - 21}px, ${dealFly.fromY - 29}px, 0) rotate(0deg) scale(1)`,
                 opacity: dealActive ? 0.95 : 0,
-                transition: `transform 0.45s cubic-bezier(0.3, 0.7, 0.3, 1) ${c.delay}ms, opacity 0.15s ease ${c.delay}ms`,
+                transition: `transform 0.48s cubic-bezier(0.22, 1, 0.36, 1) ${c.delay}ms, opacity 0.15s ease ${c.delay}ms`,
               }}
             >
               <SizedCard width={42}>
@@ -3282,7 +3352,7 @@ interface DragVisual {
   tw: number;
 }
 
-function Hand(props: {
+const Hand = memo(function Hand(props: {
   spectating?: boolean;
   hand: HandCard[];
   myTurn: boolean;
@@ -3440,14 +3510,14 @@ function Hand(props: {
       props.onPlay(card.id);
       const t2 = window.setTimeout(() => setDragBoth(null), 60);
       timers.current.push(t2);
-    }, 210);
+    }, 250);
     timers.current.push(t);
   };
 
   const returnToHand = (d: DragVisual, origin: { x: number; y: number; w: number }) => {
     sfx.slide();
     setDragBoth({ ...d, phase: "return", tx: origin.x, ty: origin.y, tw: origin.w, tilt: 0 });
-    const t = window.setTimeout(() => setDragBoth(null), 215);
+    const t = window.setTimeout(() => setDragBoth(null), 250);
     timers.current.push(t);
   };
 
@@ -3640,7 +3710,7 @@ function Hand(props: {
               data-hand-card={card.id}
               tabIndex={playable ? 0 : -1}
               aria-disabled={!playable}
-              aria-label={playable ? `Jogar ${cardName(card)}${forced ? " (obrigatória)" : ""}${card.collectedOnce ? " (já recolhida uma vez: recolher de novo vira ponto)" : ""}. Toque ou arraste até a mesa.` : `${cardName(card)}${card.collectedOnce ? " (já recolhida uma vez)" : ""}`}
+              aria-label={playable ? `Jogar ${cardName(card)}${forced ? " (carta da vez)" : ""}${card.collectedOnce ? " (carta recolhida: na mão não vale ponto; recolhida de novo sai de jogo)" : ""}. Toque ou arraste até a mesa.` : `${cardName(card)}${card.collectedOnce ? " (carta recolhida)" : ""}`}
               onFocus={() => {
                 // Teclado/controle selecionando; toque/clique já tem gesto.
                 if (i !== focus && !gesture.current) sfx.select();
@@ -3658,16 +3728,12 @@ function Hand(props: {
               }}
               style={{
                 marginLeft: i === 0 ? 0 : -(w - step),
-                transform: `translateX(${shiftX}px) rotate(${angle}deg) translateY(${lift}px) scale(${scale})`,
+                transform: `translate3d(${shiftX}px, ${lift}px, 0) rotate(${angle}deg) scale(${scale})`,
                 transformOrigin: "50% 115%",
-                transition: "transform 0.12s ease-out, filter 0.12s ease-out, opacity 0.12s ease-out",
-                // Na sua vez: jogáveis acesas, o resto bem apagado.
-                filter:
-                  props.myTurn && !playable && !isFocus
-                    ? "brightness(0.55) saturate(0.6)"
-                    : playable && props.myTurn
-                      ? "brightness(1.06) saturate(1.08)"
-                      : undefined,
+                transition: "transform 0.16s cubic-bezier(0.22, 1.15, 0.36, 1), opacity 0.14s ease-out",
+                // Carta sempre opaca, como era: nada de transparência na
+                // mão. Quem marca a jogável é o anel amarelo + o lift;
+                // só o lugar da carta arrastada apaga enquanto ela voa.
                 opacity: isDragged ? 0.16 : 1,
                 zIndex: isFocus ? 60 : dist === 1 ? 40 : playable ? 20 + i : i,
                 background: "transparent",
@@ -3741,14 +3807,6 @@ function Hand(props: {
                     {card.suit === null ? "★ CORINGA" : `${rankLabel(card.rank)}${SUIT_GLYPH[card.suit]}`}
                   </span>
                 )}
-                {forced && (
-                  <span
-                    className="absolute inset-x-1 bottom-1 rounded-full px-1 py-0.5 text-center text-[9px] font-black uppercase tracking-wide"
-                    style={{ background: "var(--accent2)", color: "#ffffff", border: "2px solid var(--ink-line)", lineHeight: 1.2 }}
-                  >
-                    obrigatória
-                  </span>
-                )}
               </div>
             </button>
           );
@@ -3783,16 +3841,15 @@ function Hand(props: {
             borderRadius: "50%",
             background:
               "radial-gradient(ellipse at center, rgba(10,10,10,0.5) 0%, rgba(10,10,10,0.28) 55%, rgba(10,10,10,0) 78%)",
-            filter: "blur(5px)",
             opacity: drag.phase === "drag" ? (drag.over ? 0.95 : 0.75) : 0.45,
             transform:
               drag.phase === "drag"
-                ? `translate(${drag.x - drag.w * 0.49 - drag.tilt * 1.6}px, ${drag.y + drag.w * 0.58}px) rotate(${drag.tilt * 0.45}deg) scale(${drag.over ? 0.92 : 1.08}, 1)`
-                : `translate(${drag.tx - drag.w * 0.49}px, ${drag.ty + drag.w * 0.42}px) scale(0.7, 0.8)`,
+                ? `translate3d(${drag.x - drag.w * 0.49 - drag.tilt * 1.6}px, ${drag.y + drag.w * 0.58}px, 0) rotate(${drag.tilt * 0.45}deg) scale(${drag.over ? 0.92 : 1.08}, 1)`
+                : `translate3d(${drag.tx - drag.w * 0.49}px, ${drag.ty + drag.w * 0.42}px, 0) scale(0.7, 0.8)`,
             transition:
               drag.phase === "drag"
                 ? "opacity 0.12s ease"
-                : "transform 0.21s cubic-bezier(0.3, 0.7, 0.3, 1), opacity 0.21s ease",
+                : "transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease",
             willChange: "transform, opacity",
           }}
         />
@@ -3805,12 +3862,13 @@ function Hand(props: {
           style={{
             width: drag.w,
             lineHeight: 0,
-            filter: "drop-shadow(0 16px 16px rgba(10,10,10,0.45))",
+            borderRadius: Math.round(drag.w * 0.09),
+            boxShadow: "0 18px 26px rgba(10,10,10,0.42)",
             transform:
               drag.phase === "drag"
-                ? `translate(${drag.x - drag.w / 2}px, ${drag.y - (drag.w * 1.4) / 2}px) rotate(${drag.tilt}deg) scale(1.07)`
-                : `translate(${drag.tx - drag.w / 2}px, ${drag.ty - (drag.w * 1.4) / 2}px) rotate(0deg) scale(${drag.tw / drag.w})`,
-            transition: drag.phase === "drag" ? "none" : "transform 0.21s cubic-bezier(0.3, 0.7, 0.3, 1)",
+                ? `translate3d(${drag.x - drag.w / 2}px, ${drag.y - (drag.w * 1.4) / 2}px, 0) rotate(${drag.tilt}deg) scale(1.07)`
+                : `translate3d(${drag.tx - drag.w / 2}px, ${drag.ty - (drag.w * 1.4) / 2}px, 0) rotate(0deg) scale(${drag.tw / drag.w})`,
+            transition: drag.phase === "drag" ? "none" : "transform 0.25s cubic-bezier(0.22, 1, 0.36, 1)",
             willChange: "transform",
           }}
         >
@@ -3842,7 +3900,7 @@ function Hand(props: {
       )}
     </div>
   );
-}
+});
 
 function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined): string {
   const finalTrick = room.status === "playing" && !!room.zeroedById && room.mode !== "sobrevivencia";
@@ -3893,6 +3951,9 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
   if (room.you.mustDraw) return `Você não tem ${suit}! Compre até achar uma.`;
   if (room.you.canDraw) return `Sem ${suit} na mão: compre até achar — ou gaste o coringa.`;
   if (room.you.canCollect) {
+    const activeCount = room.players.filter((x) => !x.spectating).length;
+    if (activeCount >= 4 && !finalTrick)
+      return `Sem ${suit} e sem baralho: recolha as cartas da mesa pra mão, sem ponto, e abra outra vaza${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
     const owing = room.players.filter(
       (x) =>
         !x.spectating &&
@@ -3904,144 +3965,178 @@ function statusText(room: Room, myTurn: boolean, turnPlayer: Player | undefined)
     if (owing > 0)
       return `Sem ${suit} e sem baralho: passe a vez${room.you.playableIds.length > 0 ? " ou use o coringa" : ""}.`;
     return finalTrick
-      ? `Última vaza: baralho acabou e você não tem ${suit}: recolha a vaza pra encerrar a partida${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`
-      : `Baralho acabou e você não tem ${suit}: recolha a vaza pra mão e abra outra${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
+      ? `Última vaza: baralho acabou e você não tem ${suit}: recolha a vaza sem ponto pra encerrar a partida${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`
+      : `Baralho acabou e você não tem ${suit}: recolha a vaza pra mão, sem ponto, e abra outra${room.you.playableIds.length > 0 ? " — ou gaste o coringa" : ""}.`;
   }
   return `${finalTrick ? "Última vaza — jogue" : "Jogue"} ${suit} ${SUIT_GLYPH[room.ledSuit]} — ou um coringa, se quiser.`;
 }
 
 /**
- * Barrinha do tempo em volta da box do nome de quem está jogando: o
- * contorno da pílula vai encolhendo conforme o tempo passa (suave, com
- * transição entre os ticks) e fica vermelho no fim — menos de 5s, ou
- * menos de 3s no Relâmpago (limite calculado em `urgent`). Sem bolinha
- * e sem número: o tempo se lê no contorno.
+ * Cronômetro da vez em volta da bolinha de quem está jogando: anel
+ * amarelo com contorno de tinta (legível sobre qualquer cor de
+ * jogador) que encolhe em animação CSS contínua — sem depender dos
+ * ticks de relógio do React, então nunca trava nem anda pra trás —
+ * e fica vermelho no fim (menos de 5s, ou 3s no Relâmpago). Os
+ * segundos vão numa cápsula de vidro embaixo da bolinha: o tempo se
+ * lê no número, o anel é o relance.
  */
-function TurnBar({ timePct, urgent, w, h }: { timePct: number; urgent: boolean; w: number; h: number }) {
-  if (w <= 0 || h <= 0) return null;
-  const pad = 4;
-  const bw = w + pad * 2 - 4;
-  const bh = h + pad * 2 - 4;
-  const pct = Math.max(0, Math.min(100, timePct));
+function TurnRing({
+  remainingMs,
+  turnMs,
+  urgent,
+}: {
+  remainingMs: number;
+  turnMs: number;
+  urgent: boolean;
+}) {
+  // Fotografa o ponto de partida na montagem (a chave muda a cada vez
+  // nova, remontando o anel): a animação CSS corre sozinha até zerar
+  // exatamente no prazo do servidor.
+  const start = useRef<{ from: number; dur: number } | null>(null);
+  if (start.current === null) {
+    const pct = Math.max(0, Math.min(100, (remainingMs / turnMs) * 100));
+    start.current = { from: 100 - pct, dur: Math.max(0, remainingMs) };
+  }
+  const nowPct = Math.max(0, Math.min(100, (remainingMs / turnMs) * 100));
   return (
     <svg
       aria-hidden
-      className="pointer-events-none absolute z-20"
-      style={{ left: -pad, top: -pad, width: w + pad * 2, height: h + pad * 2, overflow: "visible" }}
+      className="pointer-events-none absolute left-1/2 top-1/2 z-20"
+      viewBox="0 0 64 64"
+      style={{
+        // Concêntrico com a bolinha da letra: centro no centro da caixa,
+        // tamanho proporcional (116,7% da caixa) em qualquer tela/fonte,
+        // anel abraçando a circunferência da bolinha sem flutuar fora.
+        width: "116.7%",
+        height: "116.7%",
+        transform: "translate(-50%, -50%)",
+        overflow: "visible",
+      }}
     >
-      <rect
-        x={2}
-        y={2}
-        width={bw}
-        height={bh}
-        rx={bh / 2}
+      {/* contorno de tinta: separa o anel da cor da bolinha */}
+      <circle cx={32} cy={32} r={29} fill="none" stroke="var(--ink-line)" strokeWidth={5} />
+      <circle cx={32} cy={32} r={29} fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={3.6} />
+      <circle
+        className="turn-ring-arc"
+        cx={32}
+        cy={32}
+        r={29}
         fill="none"
-        stroke="rgba(255,255,255,0.7)"
-        strokeWidth={4}
-      />
-      <rect
-        x={2}
-        y={2}
-        width={bw}
-        height={bh}
-        rx={bh / 2}
-        fill="none"
-        stroke={urgent ? "var(--danger)" : "var(--accent2)"}
-        strokeWidth={4}
+        stroke={urgent ? "var(--danger)" : "var(--accent)"}
+        strokeWidth={3.6}
         strokeLinecap="round"
         pathLength={100}
         strokeDasharray={100}
-        strokeDashoffset={100 - pct}
-        style={{ transition: "stroke-dashoffset 0.25s linear, stroke 0.3s ease" }}
+        strokeDashoffset={100 - nowPct}
+        transform="rotate(-90 32 32)"
+        style={
+          {
+            "--ring-from": start.current.from,
+            animationDuration: `${start.current.dur}ms`,
+            transition: "stroke 0.3s ease",
+          } as CSSProperties
+        }
       />
     </svg>
   );
 }
 
-function SeatChip({
+/**
+ * Jogador na mesa = bolinha só: a letra do nome na cor que ele escolheu.
+ * Nome inteiro, robô, dupla e estado vivem no title/aria (e no placar,
+ * no lobby e na tela final). A moeda fica em quem está ganhando, imóvel
+ * no canto da bolinha. Quem está jogando ganha o anel do cronômetro
+ * concêntrico com a caixa da letra e os segundos em cápsula de vidro
+ * centrada na borda de baixo da bolinha; quem passou apaga;
+ * você tem anel branco duplo pra se achar de relance. Cartas na mão
+ * não aparecem aqui.
+ */
+const SeatBall = memo(function SeatBall({
   player,
-  room,
+  isMe,
+  isTurn,
+  passed,
+  teamMode,
   isLeader,
   remainingS,
-  timePct,
+  remainingMs,
+  turnMs,
+  deadlineKey,
   urgent,
   receiving,
 }: {
   player: Player;
-  room: Room;
+  isMe: boolean;
+  isTurn: boolean;
+  passed: boolean;
+  teamMode: boolean;
   isLeader: boolean;
   remainingS: number | null;
-  timePct: number;
+  remainingMs: number | null;
+  turnMs: number;
+  deadlineKey: string;
   urgent: boolean;
   receiving?: boolean;
 }) {
-  const isTurn = room.turnId === player.id && room.status === "playing";
-  const isMe = player.id === room.you.playerId;
-  const passed = room.passedIds.includes(player.id);
-  // Medida da box pra barrinha acompanhar o contorno em qualquer nome/fonte.
-  const chipRef = useRef<HTMLDivElement>(null);
-  const [chipSize, setChipSize] = useState({ w: 0, h: 0 });
-  useLayoutEffect(() => {
-    const el = chipRef.current;
-    if (!el) return;
-    const measure = () =>
-      setChipSize((prev) =>
-        prev.w === el.offsetWidth && prev.h === el.offsetHeight
-          ? prev
-          : { w: el.offsetWidth, h: el.offsetHeight },
-      );
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  const dimmed = passed || player.eliminated || player.spectating;
   return (
     <div
-      ref={chipRef}
       data-seat={player.id}
-      className={`relative flex min-h-[44px] shrink-0 items-center gap-2 rounded-full px-[14px] py-[6px]${receiving ? " anim-seat-pop" : ""}`}
+      title={`${isMe ? "Você" : player.name}${player.isBot ? " · robô" : ""}${teamMode && player.team !== null ? ` · dupla ${player.team === 0 ? "A" : "B"}` : ""}${isLeader ? " · líder nos pontos" : ""}${passed ? " · passou sem o naipe" : ""}`}
+      className={`seat-ball relative shrink-0 rounded-full${receiving ? " anim-seat-pop" : ""}`}
       style={{
-        background: isTurn ? "var(--accent)" : "#ffffff",
-        color: isTurn ? "var(--accent-ink)" : "#141414",
-        border: "2.5px solid var(--ink-line)",
-        // Anel interno na cor do jogador: chip identificado de longe,
-        // inclusive na vez dele (fundo amarelo).
-        boxShadow: `inset 0 0 0 3px ${avatarColor(player)}, 2px 2px 0 rgba(10,10,10,0.8)`,
+        // Caixa fixa: a bolinha não cresce na vez (senão o anel do
+        // cronômetro desalinha da letra e empurra as vizinhas) — quem
+        // marca a vez é o anel concêntrico + a cápsula de segundos.
+        zIndex: isTurn ? 30 : undefined,
+        opacity: dimmed && !isTurn ? 0.45 : 1,
+        filter: player.eliminated || player.spectating ? "grayscale(0.8)" : undefined,
+        boxShadow: isMe
+          ? "0 0 0 3px #ffffff, 0 0 0 5.5px var(--ink-line), 0 3px 0 rgba(10,10,10,0.8)"
+          : "0 3px 0 rgba(10,10,10,0.8)",
+        transition: "transform 0.28s cubic-bezier(0.22, 1.3, 0.36, 1), opacity 0.25s ease",
       }}
       role={isTurn ? "status" : undefined}
-      aria-label={`${isMe ? "Você" : player.name}${player.isBot ? ", robô" : ""}${room.mode === "duplas" && player.team !== null ? `, dupla ${player.team === 0 ? "A" : "B"}` : ""}${player.eliminated ? ", fora da sobrevivência" : ""}${passed ? ", passou esta vaza sem o naipe" : ""}: ${player.handCount} cartas na mão${isTurn ? `, jogando agora${remainingS !== null ? `, ${remainingS} segundos restantes` : ""}` : ""}`}
+      aria-label={`${isMe ? "Você" : player.name}${player.isBot ? ", robô" : ""}${teamMode && player.team !== null ? `, dupla ${player.team === 0 ? "A" : "B"}` : ""}${player.spectating ? ", assistindo" : ""}${player.eliminated ? ", fora da sobrevivência" : ""}${passed ? ", passou esta vaza sem o naipe" : ""}${isLeader ? ", líder nos pontos" : ""}${isTurn ? `, jogando agora${remainingS !== null ? `, ${remainingS} segundos restantes` : ""}` : ""}`}
     >
-      {isTurn && <TurnBar timePct={timePct} urgent={urgent} w={chipSize.w} h={chipSize.h} />}
-      <Avatar player={player} size={24} />
-      {/* Sem teto de largura nem truncar: nome (até 9 letras) e "mão N"
-          sempre inteiros; a box cresce e a fileira quebra de linha.
-          Padding lateral igual dos dois lados (14px): avatar, nome e
-          moeda nunca encostam na borda, com ou sem moeda de líder. */}
-      <span className="shrink-0 leading-none">
-        <span className="flex items-center gap-1.5">
-          <span className="whitespace-nowrap text-xs font-black">{isMe ? "Você" : player.name}</span>
-          {isLeader && (
-            <span role="img" aria-label="Líder nos pontos" className="inline-flex shrink-0">
-              <CoinMark size={16} />
-            </span>
-          )}
+      {isTurn && remainingMs !== null && (
+        <TurnRing key={deadlineKey} remainingMs={remainingMs} turnMs={turnMs} urgent={urgent} />
+      )}
+      <Avatar player={player} size={48} fill />
+      {isTurn && remainingS !== null && (
+        <span
+          aria-hidden
+          className={`timer-pill font-display absolute -bottom-2 left-1/2 z-30 flex min-w-[32px] -translate-x-1/2 items-center justify-center rounded-full px-1.5 py-[1px] text-[12px] leading-[1.25] tabular-nums${urgent ? " timer-pill-urgent" : ""}`}
+        >
+          {remainingS}s
         </span>
-        {/* nome + cartas na mão; pontos só no placar da mesa */}
-        <span className="mt-0.5 block whitespace-nowrap text-[9px] font-bold" style={{ color: "var(--muted)" }}>
-          {player.spectating
-            ? "assistindo"
-            : player.eliminated
-              ? "fora"
-              : passed
-                ? `mão ${player.handCount} · passou`
-                : room.mode === "duplas" && player.team !== null
-                  ? `dupla ${player.team === 0 ? "A" : "B"} · mão ${player.handCount}`
-                  : `mão ${player.handCount}`}
+      )}
+      {isLeader && (
+        <span
+          role="img"
+          aria-label="Líder nos pontos"
+          className="absolute -right-2 -top-2 z-30 inline-flex"
+          style={{ filter: "drop-shadow(0 2px 0 rgba(10,10,10,0.55))" }}
+        >
+          <CoinMark size={23} />
         </span>
-      </span>
+      )}
+      {teamMode && player.team !== null && (
+        <span
+          aria-hidden
+          className="font-display absolute -bottom-1 -left-1.5 z-30 flex h-[18px] w-[18px] items-center justify-center rounded-full text-[10px] leading-none"
+          style={{
+            background: player.team === 0 ? "var(--accent)" : "var(--accent2)",
+            color: player.team === 0 ? "var(--accent-ink)" : "#ffffff",
+            border: "2px solid var(--ink-line)",
+          }}
+        >
+          {player.team === 0 ? "A" : "B"}
+        </span>
+      )}
     </div>
   );
-}
+});
 
 /* ---------------- Tela final: tela única do vitorioso ----------------
    Coroa, nome de quem venceu, placar limpo e a pergunta direta:
@@ -4406,6 +4501,7 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
     } else {
       const suit = SUIT_NAME[room.ledSuit];
       if (room.you.canCollect) {
+        const activeCount = room.players.filter((x) => !x.spectating).length;
         const owing = room.players.filter(
           (x) =>
             !x.spectating &&
@@ -4415,9 +4511,11 @@ function HelpModal(props: { room: Room; onRules: () => void; onA11y: () => void;
             !room.passedIds.includes(x.id),
         ).length;
         options.push(
-          owing > 0
-            ? `Sem ${suit} e sem baralho: passe a vez.`
-            : `Sem ${suit}: recolha a vaza pra mão (2ª recolhida vira ponto).`,
+          activeCount >= 4 && !finalTrick
+            ? `Sem ${suit} e sem baralho: recolha as cartas da mesa pra mão agora, sem ponto, e abra outra vaza pra todos jogarem.`
+            : owing > 0
+              ? `Sem ${suit} e sem baralho: passe a vez. Se ninguém depois tiver ${suit}, você recolhe pra mão, sem ponto.`
+              : `Sem ${suit}: recolha a vaza pra mão, sem ponto.`,
         );
       }
       if (room.you.canDraw) {
@@ -4782,7 +4880,8 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     "Empate na maior carta: tudo acumula no pote.",
     "Depois de cada vaza, todos compram 1 carta.",
     "Zerou a mão? Última vaza e a partida acaba.",
-    "Sem baralho/sem naipe: passe. Recolhida 1ª vez vai pra mão (pontinho dourado); 2ª vira ponto.",
+    "Sem baralho/sem naipe: recolher não dá ponto — as cartas vão pra sua mão (pontinho dourado). Carta do pontinho recolhida de novo sai de jogo, também sem ponto.",
+    "Com 4+ jogadores, recolhe na hora e abre outra vaza pra todos jogarem. Com 2–3, passa e só recolhe se ninguém depois tiver o naipe.",
     "15s por jogada (7s no relâmpago). Estourou, joga automático.",
   ];
   const modes: [string, string][] = [
@@ -4925,7 +5024,7 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
                   : `Última vaza (${room.lastTrick.number}) — empate na maior carta; o pote de ${room.lastTrick.potCardCount} cartas ficou com ${lastWinner.name}, que jogou a maior primeiro`
                 : `Última vaza (${room.lastTrick.number}) — empate na maior carta: pote de ${room.lastTrick.potCardCount} cartas em jogo`
               : room.lastTrick.collected
-                ? `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} recolheu${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : ""}${room.lastTrick.potCards > 0 ? ` (+${room.lastTrick.potCards} pontos)` : ""}`
+                ? `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} recolheu${room.lastTrick.toHandCount > 0 ? ` ${room.lastTrick.toHandCount} pra mão` : " e a carta saiu de jogo"}, sem ponto`
                 : `Última vaza (${room.lastTrick.number}) — ${lastWinner?.name} levou (+${room.lastTrick.potCards} pontos)`}
           </h3>
           <div className="mt-2 flex flex-wrap gap-2.5">
