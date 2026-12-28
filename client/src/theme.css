@@ -556,13 +556,40 @@ a:focus-visible {
 }
 .anim-screen-in { animation: screen-in 0.32s cubic-bezier(0.22, 0.8, 0.3, 1) both; }
 
-/* Naipe gigante no centro da mesa: entra com um pop de tinta. */
-@keyframes suit-pop {
-  0% { transform: translate(-50%, -50%) scale(0.6) rotate(-8deg); opacity: 0; }
-  60% { transform: translate(-50%, -50%) scale(1.12) rotate(2deg); opacity: 1; }
-  100% { transform: translate(-50%, -50%) scale(1) rotate(0deg); opacity: 1; }
+/* Naipe gigante no centro da mesa: ao trocar de vaza/naipe, o antigo
+   gira pra fora e o novo gira pra dentro, como uma moeda virando —
+   easing macio, leve escala e um brilho que acende e apaga. */
+@keyframes suit-in {
+  0% {
+    transform: translate(-50%, -50%) perspective(700px) rotateY(82deg) rotate(-7deg) scale(0.8);
+    opacity: 0;
+    filter: brightness(1.7) drop-shadow(0 0 22px var(--deck-bolt));
+  }
+  45% { opacity: 0.42; }
+  72% {
+    transform: translate(-50%, -50%) perspective(700px) rotateY(-4deg) rotate(1deg) scale(1.035);
+    filter: brightness(1.25) drop-shadow(0 0 14px var(--deck-bolt));
+  }
+  100% {
+    transform: translate(-50%, -50%) perspective(700px) rotateY(0deg) rotate(0deg) scale(1);
+    opacity: 0.34;
+    filter: brightness(1) drop-shadow(0 0 0 transparent);
+  }
 }
-.anim-suit-pop { animation: suit-pop 0.38s cubic-bezier(0.22, 0.9, 0.3, 1.2) both; }
+.anim-suit-in { animation: suit-in 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both; }
+@keyframes suit-out {
+  0% {
+    transform: translate(-50%, -50%) perspective(700px) rotateY(0deg) rotate(0deg) scale(1);
+    opacity: 0.34;
+    filter: brightness(1);
+  }
+  100% {
+    transform: translate(-50%, -50%) perspective(700px) rotateY(-82deg) rotate(7deg) scale(0.84);
+    opacity: 0;
+    filter: brightness(1.45) drop-shadow(0 0 18px var(--deck-bolt));
+  }
+}
+.anim-suit-out { animation: suit-out 0.42s cubic-bezier(0.55, 0, 0.35, 1) both; }
 
 /* ---------- Acessibilidade ---------- */
 /* Contraste reforçado: textos secundários escuros, sem meio-tom atrás
@@ -591,7 +618,8 @@ a:focus-visible {
 [data-contrast="high"] .living-bg { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .anim-screen-in, .anim-suit-pop { animation: none; }
+  .anim-screen-in, .anim-suit-in, .anim-suit-out { animation: none; }
+  .anim-suit-out { display: none; }
 }
 
 /* Prévia de outro estilo dentro do Nanquim mantém a cor dela. */

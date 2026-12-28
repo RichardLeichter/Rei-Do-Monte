@@ -2054,7 +2054,8 @@ function Table(props: {
     return sa - sb || a.rank - b.rank;
   });
 
-  const status = statusText(room, myTurn, turnPlayer);
+  // Sem faixa de instrução na tela: o jogo é intuitivo e o texto só
+  // ocupava espaço — a explicação contextual vive no botão de ajuda.
 
   // Relógio da jogada (15s, ou 7s no relâmpago): conta local a partir do prazo do servidor.
   const [now, setNow] = useState(() => Date.now());
@@ -2101,6 +2102,32 @@ function Table(props: {
     ? room.players.find((p) => p.id === room.zeroedById)
     : undefined;
   const finalTrick = room.status === "playing" && !!zeroedPlayer;
+
+  /* Transição do naipe gigante: ao trocar de vaza/naipe, o naipe antigo
+     gira pra fora enquanto o novo gira pra dentro (rápido, sem travar). */
+  const suitGlyph =
+    room.status === "playing" && room.trick.length > 0
+      ? room.ledSuit
+        ? SUIT_GLYPH[room.ledSuit]
+        : "★"
+      : null;
+  const suitKey = suitGlyph ? `${room.trickNumber}:${suitGlyph}` : null;
+  const [suitFx, setSuitFx] = useState<{
+    key: string | null;
+    glyph: string | null;
+    prevKey: string | null;
+    prevGlyph: string | null;
+  }>({ key: null, glyph: null, prevKey: null, prevGlyph: null });
+  useEffect(() => {
+    if (suitKey === suitFx.key) return;
+    setSuitFx((prev) => ({ key: suitKey, glyph: suitGlyph, prevKey: prev.key, prevGlyph: prev.glyph }));
+    const t = window.setTimeout(
+      () => setSuitFx((prev) => ({ ...prev, prevKey: null, prevGlyph: null })),
+      720,
+    );
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suitKey]);
 
   /* ---- Animação da vaza indo até o ganhador (ou pro pote, no empate) ---- */
   const rootRef = useRef<HTMLDivElement>(null);
@@ -2576,12 +2603,12 @@ function Table(props: {
           <span className="comic-chip rounded-full px-2 py-0.5 text-xs font-black">{room.deckCount}</span>
         </div>
 
-        {/* naipe gigante no centro da mesa durante a vaza */}
-        {room.status === "playing" && room.trick.length > 0 && (
+        {/* naipe gigante no centro da mesa: gira ao trocar de vaza/naipe */}
+        {suitFx.prevGlyph && (
           <span
-            key={`${room.trickNumber}-${room.ledSuit ?? "coringa"}`}
+            key={`out-${suitFx.prevKey}`}
             aria-hidden
-            className="anim-suit-pop font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
+            className="anim-suit-out font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
             style={{
               fontSize: "clamp(130px, 36vmin, 270px)",
               color: "var(--deck-bolt)",
@@ -2590,7 +2617,23 @@ function Table(props: {
               transform: "translate(-50%, -50%)",
             }}
           >
-            {room.ledSuit ? SUIT_GLYPH[room.ledSuit] : "★"}
+            {suitFx.prevGlyph}
+          </span>
+        )}
+        {suitFx.glyph && (
+          <span
+            key={`in-${suitFx.key}`}
+            aria-hidden
+            className="anim-suit-in font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
+            style={{
+              fontSize: "clamp(130px, 36vmin, 270px)",
+              color: "var(--deck-bolt)",
+              opacity: 0.34,
+              textShadow: "4px 4px 0 rgba(20,20,20,0.55)",
+              transform: "translate(-50%, -50%)",
+            }}
+          >
+            {suitFx.glyph}
           </span>
         )}
         {/* cartas da vaza */}
@@ -2605,17 +2648,6 @@ function Table(props: {
                     ? `Empate! Pote com ${potCount} cartas`
                     : "Nova vaza"}
               </span>
-              {room.status === "playing" && turnPlayer && (
-                <span className="mt-1.5 max-w-[260px] text-sm font-bold leading-snug" style={{ color: "#ffffff" }}>
-                  {potCount > 0
-                    ? myTurn
-                      ? "Você abre e pode trocar o naipe — quem levar a vaza fica com o pote todo"
-                      : `${turnPlayer.name} abre e pode trocar o naipe — quem levar fica com o pote todo`
-                    : myTurn
-                      ? "Você abre: jogue qualquer carta"
-                      : `${turnPlayer.name} abre a vaza`}
-                </span>
-              )}
             </div>
           ) : (
             <div className="flex flex-wrap items-end justify-center gap-2 sm:gap-3 lg:scale-125">
@@ -2759,20 +2791,8 @@ function Table(props: {
       </div>
       </div>
 
-      {/* instrução curta + pontos + comprar, numa linha só */}
-      <div className="flex flex-wrap items-center justify-center gap-1.5 px-1 pt-2 text-center">
-        <p
-          className="font-display max-w-full break-words rounded-full px-3 py-1.5 text-center text-[13px] leading-tight min-[420px]:text-sm"
-          role="status"
-          style={{
-            background: myTurn ? "var(--accent)" : "#ffffff",
-            color: myTurn ? "var(--accent-ink)" : "#141414",
-            border: "2.5px solid var(--ink-line)",
-            boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
-          }}
-        >
-          {status}
-        </p>
+      {/* pontos + ações da vez, numa linha só (sem texto de instrução) */}
+      <div className="flex flex-wrap items-center justify-center gap-2 px-1 pt-2 text-center">
         <span className="comic-chip inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
           <strong>
             {me?.pile ?? 0} pontos
@@ -2802,7 +2822,7 @@ function Table(props: {
             data-sfx="none"
             onClick={props.onDraw}
             disabled={props.drawing}
-            className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:px-4 min-[420px]:text-sm"
+            className="comic-btn font-display min-h-[54px] min-w-[190px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:text-lg"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
             Comprar até achar · {room.deckCount}
@@ -2814,7 +2834,7 @@ function Table(props: {
             data-sfx="none"
             onClick={props.onCollect}
             aria-label={`Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} e somar ${room.trick.reduce((sum, t) => sum + (room.mode === "coringa-maluco" && t.card.suit === null ? 2 : 1), 0) + room.potPoints} pontos${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`}
-            className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide min-[420px]:px-4 min-[420px]:text-sm"
+            className="comic-btn font-display min-h-[54px] min-w-[170px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide min-[420px]:text-lg"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             Recolher vaza · +
@@ -2827,21 +2847,13 @@ function Table(props: {
             data-sfx="none"
             onClick={() => props.onPlay(playableJoker.id)}
             aria-label="Usar o coringa agora"
-            className="comic-btn font-display max-w-full break-words rounded-full px-3.5 py-1.5 text-center text-[13px] uppercase leading-tight tracking-wide min-[420px]:px-4 min-[420px]:text-sm"
+            className="comic-btn font-display min-h-[54px] min-w-[170px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide min-[420px]:text-lg"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             Usar coringa
           </button>
         )}
       </div>
-
-      {room.status === "playing" && room.deckCount === 0 && (
-        <p className="px-2 pt-1 text-center text-[11px] font-bold leading-tight" style={{ color: "var(--page-dim)" }}>
-          {room.mode === "sobrevivencia"
-            ? "Baralho acabou: sem o naipe, recolhe a vaza e abre outra. Quem ficar sem cartas sai — vence o último com cartas na mão."
-            : "Baralho acabou: sem o naipe, recolhe a vaza e abre outra. Quem zerar a mão encerra a partida depois da vaza resolvida; cartas restantes nas mãos valem 1 ponto cada pro dono."}
-        </p>
-      )}
 
       {/* mão com scrub + arraste: passar o dedo eleva, arrastar pra mesa joga */}
       <Hand
