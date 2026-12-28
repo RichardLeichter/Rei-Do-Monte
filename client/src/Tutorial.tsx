@@ -505,7 +505,7 @@ export function Tutorial({ onClose }: { onClose: () => void }) {
                   <TutCard width="clamp(66px, 20vw, 86px)">
                     <CardFace card={tableBot} />
                   </TutCard>
-                  <figcaption className="mt-1 text-[11px] font-black uppercase tracking-wide" style={{ color: "#ffffff", textShadow: "1px 1px 0 rgba(10,10,10,0.7)" }}>
+                  <figcaption className="mt-1 text-[11px] font-black uppercase tracking-wide" style={{ color: "var(--felt-ink)", textShadow: "1px 1px 0 rgba(10,10,10,0.3)" }}>
                     Barão
                   </figcaption>
                 </figure>
@@ -519,7 +519,7 @@ export function Tutorial({ onClose }: { onClose: () => void }) {
                   <TutCard width="clamp(66px, 20vw, 86px)">
                     <CardFace card={played} />
                   </TutCard>
-                  <figcaption className="mt-1 text-[11px] font-black uppercase tracking-wide" style={{ color: "#ffffff", textShadow: "1px 1px 0 rgba(10,10,10,0.7)" }}>
+                  <figcaption className="mt-1 text-[11px] font-black uppercase tracking-wide" style={{ color: "var(--felt-ink)", textShadow: "1px 1px 0 rgba(10,10,10,0.3)" }}>
                     Você
                   </figcaption>
                 </figure>

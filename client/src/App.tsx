@@ -2894,7 +2894,7 @@ function Table(props: {
             ) : (
               <div
                 className="flex items-center justify-center rounded-xl text-xs font-black"
-                style={{ width: 48, aspectRatio: "5/7", border: "2.5px dashed rgba(255,255,255,0.7)", color: "#ffffff" }}
+                style={{ width: 48, aspectRatio: "5/7", border: "2.5px dashed var(--felt-ink)", color: "var(--felt-ink)", opacity: 0.75 }}
               >
                 fim
               </div>
@@ -2908,7 +2908,7 @@ function Table(props: {
           <span
             key={`out-${suitFx.prevKey}`}
             aria-hidden
-            className="anim-suit-out font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
+            className="anim-suit-out suit-glyph font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
             style={{
               fontSize: "clamp(205px, 55vmin, 410px)",
               color: "var(--deck-bolt)",
@@ -2924,7 +2924,7 @@ function Table(props: {
           <span
             key={`in-${suitFx.key}`}
             aria-hidden
-            className="anim-suit-in font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
+            className="anim-suit-in suit-glyph font-display pointer-events-none absolute left-1/2 top-1/2 z-0 select-none leading-none"
             style={{
               fontSize: "clamp(205px, 55vmin, 410px)",
               color: "var(--deck-bolt)",

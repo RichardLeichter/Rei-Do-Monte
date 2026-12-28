@@ -68,7 +68,7 @@ export function LogoArt({ className, style }: { className?: string; style?: CSSP
       src={LOGO_ART[theme]}
       alt="Rei do Monte"
       draggable={false}
-      className={`night-tint-img ${className ?? ""}`}
+      className={`night-tint-img logo-art ${className ?? ""}`}
       style={{ display: "block", objectFit: "contain", height: "auto", maxWidth: "100%", ...style }}
     />
   );

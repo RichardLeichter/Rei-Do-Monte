@@ -62,6 +62,7 @@
   --dot: rgba(255, 255, 255, 0.16);
   --felt: #0b7fc4;
   --felt-dot: rgba(255, 255, 255, 0.13);
+  --felt-ink: #ffffff;
   --accent: #ffd21f;
   --accent-ink: #141414;
   --accent2: #ff6fa5;
@@ -80,7 +81,10 @@
 }
 
 /* Nanquim: tinta preta sobre papel, hachura e cinzas — cor só nos destaques.
-   Mesa de tinta preta, cartas em preto e branco, botões como carimbo. */
+   Mesa INVERTIDA: o tampo é o papel branco de nanquim, meio amarelado,
+   e por volta dele um marrom escuro de madeira/couro. O marrom é fundo,
+   então o texto da página vira creme claro pra continuar fácil de ver;
+   painéis e cartas seguem papel claro com tinta. */
 [data-theme="nanquim"] {
   --ink-line: #111111;
   --panel: #fffdf6;
@@ -89,12 +93,13 @@
   --chip: #ffffff;
   --danger: #d92b3a;
   --on-ink: #ffd21f;
-  --page: #f4efe2;
-  --page-ink: #16130e;
-  --page-dim: rgba(22, 19, 14, 0.72);
-  --dot: rgba(17, 17, 17, 0.09);
-  --felt: #171717;
-  --felt-dot: rgba(255, 255, 255, 0.14);
+  --page: #4c3018;
+  --page-ink: #fff6e0;
+  --page-dim: rgba(255, 240, 205, 0.88);
+  --dot: rgba(255, 226, 170, 0.13);
+  --felt: #f6ead0;
+  --felt-dot: rgba(101, 67, 33, 0.1);
+  --felt-ink: #3d2a12;
   /* Destaques pontuais: amarelo nos botões principais/coroa, vermelho
      nos secundários e naipes vermelhos, azul nos naipes pretos. */
   --accent: #ffd21f;
@@ -113,7 +118,9 @@
   --deck-back: #1a1a1a;
   --deck-back-2: #000000;
   --deck-wave: #ffffff;
-  --deck-bolt: #ffd21f;
+  /* Naipe gigante no centro da mesa: sépia sobre o papel amarelado
+     (amarelo sumiria no tampo claro). */
+  --deck-bolt: #9a742f;
 }
 
 .font-display {
@@ -580,20 +587,34 @@ a:focus-visible {
   );
   mix-blend-mode: multiply;
 }
-/* Fundo vivo em tinta: raios e nuvens viram cinza de nanquim. */
+/* Fundo vivo sobre o marrom: raios e nuvens em luz quente discreta. */
 [data-theme="nanquim"] .living-rays {
   background: repeating-conic-gradient(
     from 0deg,
-    rgba(17, 17, 17, 0.07) 0deg 7deg,
+    rgba(255, 226, 170, 0.07) 0deg 7deg,
     transparent 7deg 16deg
   );
 }
 [data-theme="nanquim"] .living-cloud {
-  background: rgba(17, 17, 17, 0.08);
+  background: rgba(255, 240, 210, 0.09);
   box-shadow:
-    44px -20px 0 -8px rgba(17, 17, 17, 0.08),
-    92px -8px 0 -14px rgba(17, 17, 17, 0.06),
-    -38px -12px 0 -16px rgba(17, 17, 17, 0.05);
+    44px -20px 0 -8px rgba(255, 240, 210, 0.09),
+    92px -8px 0 -14px rgba(255, 240, 210, 0.07),
+    -38px -12px 0 -16px rgba(255, 240, 210, 0.06);
+}
+/* Logo de gravura (tinta preta transparente) sobre o marrom: placa de
+   papel amarelado com moldura de tinta, como gravura emoldurada —
+   a arte continua a mesma, só ganha o papel atrás. */
+[data-theme="nanquim"] .logo-art {
+  background: linear-gradient(160deg, #fdf6df, #f3e5bd);
+  border: 3px solid var(--ink-line);
+  border-radius: 18px;
+  box-shadow: 3px 3px 0 rgba(10, 10, 10, 0.85);
+  padding: 10px 14px;
+}
+/* Naipe gigante: sombra sépia suave sobre o tampo claro. */
+[data-theme="nanquim"] .suit-glyph {
+  text-shadow: 3px 3px 0 rgba(101, 67, 33, 0.2) !important;
 }
 /* Painéis e botões como carimbo de tinta: sombra mais seca. */
 [data-theme="nanquim"] .comic-panel,
@@ -603,7 +624,8 @@ a:focus-visible {
   box-shadow: 3px 3px 0 rgba(17, 17, 17, 0.9);
 }
 [data-theme="nanquim"] .table-felt {
-  box-shadow: 3px 3px 0 rgba(17, 17, 17, 0.9), inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+  /* Tampo de papel sobre o marrom: anel interno sépia em vez do branco. */
+  box-shadow: 3px 3px 0 rgba(17, 17, 17, 0.9), inset 0 0 0 2px rgba(101, 67, 33, 0.28);
 }
 [data-theme="nanquim"] .nav-focused {
   outline-color: #1757c2;
@@ -724,12 +746,15 @@ a:focus-visible {
 }
 [data-night="on"] [data-theme="nanquim"],
 [data-night="on"][data-theme="nanquim"] {
-  --page: #e6d3a3;
-  --page-ink: #2b2113;
-  --page-dim: rgba(43, 33, 19, 0.78);
-  --dot: rgba(90, 65, 20, 0.13);
-  --felt: #2e2417;
-  --felt-dot: rgba(255, 226, 170, 0.13);
+  /* Noturno mantém a mesa invertida, só mais apagada: marrom em volta,
+     tampo amarelado mais escuro e texto creme. */
+  --page: #503a22;
+  --page-ink: #fff3d6;
+  --page-dim: rgba(255, 238, 200, 0.88);
+  --dot: rgba(255, 226, 170, 0.12);
+  --felt: #e9d9ac;
+  --felt-dot: rgba(101, 67, 33, 0.12);
+  --felt-ink: #3d2a12;
   --panel: #f6e2b2;
   --panel-ink: #2b2113;
   --chip: #ffefc9;
@@ -792,10 +817,15 @@ a:focus-visible {
   --accent2: #d81b60;
 }
 [data-contrast="high"][data-theme="nanquim"] {
-  --page: #ffffff;
-  --page-ink: #000000;
-  --page-dim: #000000;
-  --felt: #000000;
+  /* Contraste máximo mantendo a inversão: volta preta, tampo branco,
+     texto da página branco puro. */
+  --page: #000000;
+  --page-ink: #ffffff;
+  --page-dim: #ffffff;
+  --dot: rgba(255, 255, 255, 0.18);
+  --felt: #ffffff;
+  --felt-dot: rgba(0, 0, 0, 0.14);
+  --felt-ink: #000000;
 }
 [data-contrast="high"] .pop-page *:not(.rdm-card):not(.rdm-card *) {
   font-weight: 900 !important;
@@ -1029,19 +1059,20 @@ body {
 [data-night="on"] .glass-row-leader {
   background: linear-gradient(90deg, rgba(227, 172, 51, 0.72), rgba(227, 172, 51, 0.4));
 }
-/* Nanquim: vidro de papel sobre a mesa de tinta. */
+/* Nanquim: vidro de papel sobre o tampo claro — borda sépia pra
+   não sumir no papel amarelado da mesa. */
 [data-theme="nanquim"] .glass-panel {
   background: linear-gradient(
     135deg,
-    rgba(255, 253, 246, 0.66),
-    rgba(255, 253, 246, 0.4) 46%,
-    rgba(232, 224, 200, 0.48)
+    rgba(255, 253, 246, 0.78),
+    rgba(255, 253, 246, 0.55) 46%,
+    rgba(240, 228, 196, 0.62)
   );
-  border-color: rgba(255, 255, 255, 0.55);
+  border-color: rgba(101, 67, 33, 0.4);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.9),
     inset 0 -1px 0 rgba(255, 255, 255, 0.3),
-    0 10px 26px rgba(0, 0, 0, 0.4);
+    0 10px 26px rgba(61, 42, 18, 0.3);
   color: #171410;
 }
 /* Noturno: o vidro amarela junto com a interface. */
