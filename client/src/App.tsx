@@ -887,6 +887,7 @@ export function App() {
           onContrast={setContrastHigh}
           onFontScale={setFontScale}
           onNightMode={setNightMode}
+          showToast={showToast}
           onClose={() => setShowA11y(false)}
         />
       )}
@@ -910,6 +911,7 @@ export function App() {
             if (room.status === "playing") setConfirmLeave(true);
             else leaveRoom.mutate();
           }}
+          showToast={showToast}
           onClose={() => setShowSettings(false)}
         />
       )}
@@ -4280,38 +4282,106 @@ type FsElement = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> |
 type FsDocument = Document & {
   webkitExitFullscreen?: () => Promise<void> | void;
   webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
 };
 
-/** Tela cheia liga/desliga (celular, PC e TV); só o rótulo, sem explicação. */
-function FullscreenRow() {
-  const isOn = () =>
-    typeof document !== "undefined" &&
-    !!(document.fullscreenElement || (document as FsDocument).webkitFullscreenElement);
-  const [on, setOn] = useState(isOn);
+const fsIsOn = () =>
+  typeof document !== "undefined" &&
+  !!(document.fullscreenElement || (document as FsDocument).webkitFullscreenElement);
+
+/** Espera a tela cheia confirmar de verdade (alguns navegadores de
+ *  celular resolvem a promessa sem entrar, ou demoram um instante). */
+function fsWaitFor(want: boolean, ms: number): Promise<boolean> {
+  if (fsIsOn() === want) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (ok: boolean) => {
+      window.clearTimeout(timer);
+      document.removeEventListener("fullscreenchange", check);
+      document.removeEventListener("webkitfullscreenchange", check);
+      resolve(ok);
+    };
+    const check = () => {
+      if (fsIsOn() === want) done(true);
+    };
+    const timer = window.setTimeout(() => done(fsIsOn() === want), ms);
+    document.addEventListener("fullscreenchange", check);
+    document.addEventListener("webkitfullscreenchange", check);
+  });
+}
+
+/**
+ * Tela cheia liga/desliga (celular, PC e TV); só o rótulo, sem explicação.
+ * O pedido sai direto do toque (gesto do usuário) e tenta, em ordem, a
+ * página inteira, o corpo e a raiz do jogo — navegador interno de app
+ * (WhatsApp etc.) e WebView costumam recusar um alvo e aceitar outro.
+ * Se nenhum entrar, avisa em vez de falhar em silêncio. O estado do
+ * botão sempre reflete a tela cheia real (fullscreenchange), inclusive
+ * sair pelo botão voltar do aparelho.
+ */
+function FullscreenRow({ showToast }: { showToast: (m: string) => void }) {
+  const [on, setOn] = useState(fsIsOn);
+  const busy = useRef(false);
   useEffect(() => {
-    const sync = () => setOn(isOn());
+    const sync = () => setOn(fsIsOn());
+    sync();
     document.addEventListener("fullscreenchange", sync);
     document.addEventListener("webkitfullscreenchange", sync);
+    document.addEventListener("fullscreenerror", sync);
     return () => {
       document.removeEventListener("fullscreenchange", sync);
       document.removeEventListener("webkitfullscreenchange", sync);
+      document.removeEventListener("fullscreenerror", sync);
     };
   }, []);
   const toggle = async (v: boolean) => {
+    if (busy.current) return;
+    busy.current = true;
     try {
-      if (v) {
-        const el = document.documentElement as FsElement;
-        await (el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen?.());
-      } else {
+      if (v && !fsIsOn()) {
         const doc = document as FsDocument;
-        await (doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.());
+        const enabled = doc.fullscreenEnabled ?? doc.webkitFullscreenEnabled;
+        const targets: (Element | null)[] = [
+          document.documentElement,
+          document.body,
+          document.querySelector(".pop-page"),
+        ];
+        let entered = false;
+        if (enabled !== false) {
+          for (const target of targets) {
+            if (!target || entered) continue;
+            const el = target as FsElement;
+            const attempts: (() => Promise<void> | void)[] = [];
+            if (el.requestFullscreen) attempts.push(() => el.requestFullscreen());
+            if (el.webkitRequestFullscreen) attempts.push(() => el.webkitRequestFullscreen?.());
+            for (const attempt of attempts) {
+              try {
+                await attempt();
+              } catch {
+                /* alvo recusado: tenta o próximo, ainda no mesmo toque */
+              }
+              if (await fsWaitFor(true, 450)) {
+                entered = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!entered) showToast("Não deu pra abrir a tela cheia neste navegador.");
+      } else if (!v && fsIsOn()) {
+        const doc = document as FsDocument;
+        try {
+          await (doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.());
+        } catch {
+          /* já saiu pelo sistema */
+        }
+        await fsWaitFor(false, 450);
       }
-    } catch {
-      /* aparelho/navegador sem tela cheia: fica como está */
+    } finally {
+      busy.current = false;
+      setOn(fsIsOn());
     }
-    setOn(isOn());
   };
-  return <ToggleRow label="Tela cheia" value={on} onChange={toggle} />;
+  return <ToggleRow label="Tela cheia" value={on} onChange={(v) => void toggle(v)} />;
 }
 
 function FontScalePicker(props: { value: FontScale; onChange: (v: FontScale) => void }) {
@@ -4425,12 +4495,13 @@ function A11yModal(props: {
   onContrast: (v: boolean) => void;
   onFontScale: (v: FontScale) => void;
   onNightMode: (v: boolean) => void;
+  showToast: (m: string) => void;
   onClose: () => void;
 }) {
   return (
     <Modal title="Configurações" onClose={props.onClose}>
       <div className="space-y-2.5">
-        <FullscreenRow />
+        <FullscreenRow showToast={props.showToast} />
         <VolumeSliders soundOn={props.soundOn} />
         <FontScalePicker value={props.fontScale} onChange={props.onFontScale} />
         <ToggleRow
@@ -4465,6 +4536,7 @@ function SettingsModal(props: {
   onHelp: () => void;
   onShare: () => void;
   onLeave: () => void;
+  showToast: (m: string) => void;
   onClose: () => void;
 }) {
   const row = (label: string, icon: React.ReactNode, onClick: () => void, danger = false) => (
@@ -4490,7 +4562,7 @@ function SettingsModal(props: {
       <div className="space-y-2.5">
         {row("Placar e histórico", <TrophyArt size={34} />, props.onScore)}
         {row("Estilo do jogo", <Icon name="layers" size={24} />, props.onThemes)}
-        <FullscreenRow />
+        <FullscreenRow showToast={props.showToast} />
         <ToggleRow
           label="Sons do jogo"
           value={props.soundOn}

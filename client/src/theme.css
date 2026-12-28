@@ -860,10 +860,14 @@ body {
    visível; a página e os modais passam a medir em % da tela real.
    O corpo de todo modal rola sempre (dedo/roda), sem vazar pra mesa. */
 html:fullscreen,
-html:fullscreen body {
+html:fullscreen body,
+body:fullscreen {
   height: 100%;
 }
-html:fullscreen .pop-page {
+/* Vale pra qualquer alvo que o navegador aceitar (página, corpo ou a
+   raiz do jogo): a página do jogo sempre ocupa a tela cheia inteira. */
+:fullscreen .pop-page,
+.pop-page:fullscreen {
   height: 100% !important;
   min-height: 100%;
 }
