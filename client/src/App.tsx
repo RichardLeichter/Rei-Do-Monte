@@ -466,7 +466,8 @@ export function App() {
       prevStatus.current = room.status;
       return;
     }
-    if ((prevStatus.current === "lobby" || prevStatus.current === "finished") && room.status === "playing") sfx.shuffle();
+    if (prevStatus.current === "lobby" && room.status === "playing") sfx.shuffle();
+    else if (prevStatus.current === "finished" && room.status === "playing") sfx.rematch();
     prevStatus.current = room.status;
     for (const ev of room.events) {
       if (ev.id <= lastEventId.current) continue;
@@ -489,6 +490,17 @@ export function App() {
         else if (!room.you.spectating) sfx.defeat(delay);
       } else if (ev.kind === "draw" && ev.playerId !== room.you.playerId) {
         sfx.draw(1, true);
+      } else if (ev.kind === "join" && ev.playerId && ev.playerId !== room.you.playerId) {
+        // Jogador entrou na sala/lobby ou assistindo no meio da partida:
+        // quem já está na mesa ouve as duas notas. Quem chegou ouve o
+        // som de entrar (sfx.enter) e robô sentado pelo dono não toca.
+        const joinedPlayer = room.players.find((p) => p.id === ev.playerId);
+        if (joinedPlayer && !joinedPlayer.isBot) sfx.joined();
+      } else if (ev.kind === "leave" && ev.playerId && ev.playerId !== room.you.playerId) {
+        // Um humano saiu (lobby, assistindo ou no meio — robô assumiu):
+        // quem ficou ouve as duas notas descendo. Quem saiu ouve o
+        // blup de sair (sfx.back); robô removido não gera este som.
+        sfx.playerLeft();
       }
       // Carta dos outros pousando: som no voo dela (Table), não aqui,
       // pra não duplicar nem tocar antes de pousar.
@@ -3195,7 +3207,11 @@ function Hand(props: {
         onPointerMove={(e) => {
           const g = gesture.current;
           if (!g || g.id !== e.pointerId) {
-            if (e.pointerType === "mouse" && !dragRef.current) setFocus(indexFromX(e.clientX, false));
+            if (e.pointerType === "mouse" && !dragRef.current) {
+              const idx = indexFromX(e.clientX, false);
+              if (idx !== null && idx !== focus) sfx.select();
+              setFocus(idx);
+            }
             return;
           }
           const dx = e.clientX - g.startX;
@@ -3246,6 +3262,7 @@ function Hand(props: {
           if (Math.abs(dx) > 10) g.mode = "scrub";
           if (g.mode === "scrub" || g.type === "mouse") {
             const idx = indexFromX(e.clientX, true);
+            if (idx !== null && idx !== focus) sfx.select();
             if (idx !== null) setFocus(idx);
           }
         }}
@@ -3320,7 +3337,11 @@ function Hand(props: {
               tabIndex={playable ? 0 : -1}
               aria-disabled={!playable}
               aria-label={playable ? `Jogar ${cardName(card)}${forced ? " (obrigatória)" : ""}. Toque ou arraste até a mesa.` : cardName(card)}
-              onFocus={() => setFocus(i)}
+              onFocus={() => {
+                // Teclado/controle selecionando; toque/clique já tem gesto.
+                if (i !== focus && !gesture.current) sfx.select();
+                setFocus(i);
+              }}
               onBlur={() => setFocus((f) => (f === i ? null : f))}
               onClick={(e) => {
                 // Toque/clique do dedo e do mouse já foram tratados no gesto;
@@ -3870,15 +3891,25 @@ function FinishedPanel(props: {
 
 /* ---------------- Modais ---------------- */
 
-function Modal(props: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Modal(props: { title: string; onClose: () => void; centered?: boolean; children: React.ReactNode }) {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-6"
+      className={
+        props.centered
+          ? "fixed inset-0 z-40 flex items-center justify-center p-4 min-[420px]:p-6"
+          : "fixed inset-0 z-40 flex items-end justify-center sm:items-center sm:p-6"
+      }
       style={{ background: "rgba(10,10,10,0.55)" }}
       role="dialog"
       aria-label={props.title}
     >
-      <div className="comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-y-auto rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]">
+      <div
+        className={
+          props.centered
+            ? "comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-md overflow-y-auto p-4 min-[420px]:p-5"
+            : "comic-panel anim-pop-in max-h-[92dvh] w-full min-w-0 max-w-2xl overflow-y-auto rounded-b-none p-3.5 pb-safe min-[420px]:p-5 sm:rounded-b-[18px]"
+        }
+      >
         <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
           <h2 className="font-display min-w-0 break-words text-xl uppercase leading-tight min-[420px]:text-2xl">{props.title}</h2>
           <IconBtn label="Fechar" sfx="back" onClick={props.onClose}>
@@ -4061,19 +4092,14 @@ function A11yModal(props: {
 
 function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   return (
-    <Modal title="Sair da partida?" onClose={props.onCancel}>
-      <p className="text-sm font-medium leading-relaxed" style={{ color: "#3d372c" }}>
-        {props.spectating
-          ? "Você está assistindo a esta partida. Se sair agora, perde o lugar garantido na próxima partida desta sala."
-          : "A partida está rolando. Se você sair agora, um robô assume o seu lugar e joga por você até o fim — e se você for o último humano, a sala é apagada."}
-      </p>
-      <div className="mt-4 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-2.5">
+    <Modal title={props.spectating ? "Parar de assistir?" : "Sair da partida?"} onClose={props.onCancel} centered>
+      <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3">
         <button
           type="button"
           data-sfx="back"
           data-nav-primary="true"
           onClick={props.onCancel}
-          className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3.5 text-base uppercase leading-tight min-[420px]:px-4 min-[420px]:text-lg"
+          className="comic-btn font-display min-h-16 min-w-0 break-words rounded-2xl px-3 py-4 text-lg uppercase leading-tight min-[420px]:px-4 min-[420px]:text-xl"
           style={{ background: "#ffffff", color: "#141414" }}
         >
           Cancelar
@@ -4084,7 +4110,7 @@ function ConfirmLeaveModal(props: { spectating: boolean; busy: boolean; onCancel
           disabled={props.busy}
           onClick={props.onConfirm}
           aria-label="Confirmar: sair da partida"
-          className="comic-btn font-display min-w-0 break-words rounded-2xl px-2.5 py-3.5 text-base uppercase leading-tight disabled:opacity-50 min-[420px]:px-4 min-[420px]:text-lg"
+          className="comic-btn font-display min-h-16 min-w-0 break-words rounded-2xl px-3 py-4 text-lg uppercase leading-tight disabled:opacity-50 min-[420px]:px-4 min-[420px]:text-xl"
           style={{ background: "#d92b3a", color: "#ffffff" }}
         >
           {props.busy ? "Saindo…" : "Sair"}

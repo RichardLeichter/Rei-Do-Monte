@@ -533,7 +533,7 @@ export const Actions = {
       const target = playerById(state, args.playerId);
       if (!target) return { ok: false, error: "Jogador não encontrado." };
       state.players = state.players.filter((p) => p.id !== args.playerId);
-      pushEvent(state, "leave", null, `${target.name} saiu da mesa.`);
+      pushEvent(state, "leave", target.isBot ? null : target.id, `${target.name} saiu da mesa.`);
       await saveRoom(ctx, state);
       return { ok: true, error: null };
     },
@@ -770,7 +770,7 @@ export const Actions = {
           await deleteRoomRow(ctx, state.code);
           return { ok: true, error: null };
         }
-        pushEvent(state, "leave", null, `${me.name} parou de assistir.`);
+        pushEvent(state, "leave", me.id, `${me.name} parou de assistir.`);
         await saveRoom(ctx, state);
         return { ok: true, error: null };
       }
@@ -793,7 +793,7 @@ export const Actions = {
         return { ok: true, error: null };
       }
       state.players = state.players.filter((p) => p.id !== me.id);
-      pushEvent(state, "leave", null, `${me.name} saiu da sala.`);
+      pushEvent(state, "leave", me.id, `${me.name} saiu da sala.`);
       if (state.hostId === me.id) {
         const nextHuman = state.players.find((p) => !p.isBot);
         if (nextHuman) state.hostId = nextHuman.id;
