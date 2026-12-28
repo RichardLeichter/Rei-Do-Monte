@@ -18,7 +18,10 @@ import {
   CHAMPIONSHIP_MATCHES,
   GAME_MODES,
   MODE_LABEL,
+  PLAYER_COLOR_IDS,
   THEMES,
+  assignPlayerColor,
+  effectivePlayerColors,
   applyNextMode,
   botStep,
   collectTrick,
@@ -65,6 +68,8 @@ const nameSchema = z
   .min(1, "Escolha um nome para jogar.")
   .max(9, "Nome com até 9 letras, pra caber nas caixinhas da mesa.");
 const codeSchema = z.string().trim().min(4).max(8);
+/** Cor escolhida ao lado do nome; null/ausente = automática. */
+const colorSchema = z.enum([...PLAYER_COLOR_IDS]).nullable().optional();
 const tokenSchema = z.string().min(1).max(64);
 
 const cardSchema = z.object({
@@ -147,6 +152,7 @@ const roomViewSchema = z.object({
       eliminated: z.boolean(),
       champPoints: z.number(),
       champWins: z.number(),
+      color: z.enum([...PLAYER_COLOR_IDS]),
     }),
   ),
   events: z.array(
@@ -180,6 +186,7 @@ type RoomView = z.infer<typeof roomViewSchema>;
 
 function buildView(state: GameState, me: PlayerT): RoomView {
   const info = legalInfo(state, me);
+  const colors = effectivePlayerColors(state);
   return {
     code: state.code,
     status: state.status,
@@ -237,6 +244,7 @@ function buildView(state: GameState, me: PlayerT): RoomView {
       eliminated: !!p.eliminated,
       champPoints: p.champPoints ?? 0,
       champWins: p.champWins ?? 0,
+      color: colors.get(p.id) ?? PLAYER_COLOR_IDS[0],
     })),
     events: state.events.slice(-24),
     you: {
@@ -323,6 +331,7 @@ function addBotTo(state: GameState): PlayerT {
     champPoints: 0,
     champWins: 0,
   };
+  assignPlayerColor(state, bot, null);
   state.players.push(bot);
   pushEvent(state, "join", bot.id, `${name} (robô) sentou à mesa.`);
   return bot;
@@ -341,8 +350,15 @@ export const Actions = {
       mode: modeSchema.default("classico"),
       quickBots: z.number().int().min(0).max(5).default(0),
       turnSeconds: z.union([z.literal(7), z.literal(15)]).default(15),
+      color: colorSchema,
     }),
-    response: z.object({ code: z.string(), token: z.string(), playerId: z.string() }),
+    response: z.object({
+      code: z.string(),
+      token: z.string(),
+      playerId: z.string(),
+      color: z.enum([...PLAYER_COLOR_IDS]),
+      colorSubstituted: z.boolean(),
+    }),
     async handler(ctx, args) {
       let code = roomCode();
       for (let tries = 0; tries < 12; tries++) {
@@ -356,10 +372,11 @@ export const Actions = {
       const decks = mode === "curta" ? 1 : Math.max(2, args.decks);
       const { state, host } = newRoom(code, args.name, maxPlayers, decks, args.theme as ThemeId, args.turnSeconds * 1000, mode);
       host.viewerKey = viewerKey(ctx);
+      const hostColor = assignPlayerColor(state, host, args.color ?? null);
       for (let i = 0; i < quickBots; i++) addBotTo(state);
       if (quickBots > 0) startGame(state);
       if (!(await ctx.store.insert(state))) throw new Error("Não consegui criar a sala agora. Toque de novo.");
-      return { code, token: host.token, playerId: host.id };
+      return { code, token: host.token, playerId: host.id, color: hostColor.color, colorSubstituted: hostColor.substituted };
     },
   }),
 
@@ -367,13 +384,19 @@ export const Actions = {
     description: "Entra numa sala pelo código (nome novo com até 9 letras); no meio da partida entra como espectador e joga na próxima. A mesma conta recupera o lugar, mesmo com nome antigo maior.",
     // Aceita nome antigo maior só pra reconectar na própria cadeira;
     // cadeira nova exige até 9 letras (checado no handler).
-    request: z.object({ code: codeSchema, name: z.string().trim().min(1, "Escolha um nome para jogar.").max(20) }),
+    request: z.object({
+      code: codeSchema,
+      name: z.string().trim().min(1, "Escolha um nome para jogar.").max(20),
+      color: colorSchema,
+    }),
     response: z.object({
       code: z.string(),
       token: z.string(),
       playerId: z.string(),
       rejoined: z.boolean(),
       spectating: z.boolean(),
+      color: z.enum([...PLAYER_COLOR_IDS]),
+      colorSubstituted: z.boolean(),
     }),
     async handler(ctx, args) {
       const loaded = await loadRoom(ctx, args.code);
@@ -392,9 +415,23 @@ export const Actions = {
         // Reconexão da mesma identidade: mantém o token da cadeira (não
         // rotaciona), pra outra aba/aparelho do mesmo jogador não cair.
         if (!existing.token) existing.token = randId(24);
+        // Cor: se escolheu uma nova no aparelho e ela está livre (ou é
+        // a mesma), vale na cadeira; ocupada, mantém a da sala e avisa.
+        let colorSubstituted = false;
+        if (args.color && args.color !== existing.color) {
+          const taken = state.players.some((p) => p.id !== existing.id && p.color === args.color);
+          if (!taken) {
+            existing.color = args.color;
+            existing.colorChosen = true;
+          } else {
+            colorSubstituted = true;
+          }
+        }
+        if (!existing.color) assignPlayerColor(state, existing, args.color ?? null);
+        const effective = effectivePlayerColors(state).get(existing.id) ?? PLAYER_COLOR_IDS[0];
         pushEvent(state, "join", existing.id, `${existing.name} voltou à mesa.`);
         await saveRoom(ctx, state);
-        return { code: state.code, token: existing.token, playerId: existing.id, rejoined: true, spectating: !!existing.spectating };
+        return { code: state.code, token: existing.token, playerId: existing.id, rejoined: true, spectating: !!existing.spectating, color: effective, colorSubstituted };
       }
       if (args.name.length > 9) {
         throw new Error("Nome com até 9 letras, pra caber nas caixinhas da mesa.");
@@ -419,6 +456,7 @@ export const Actions = {
         champPoints: 0,
         champWins: 0,
       };
+      const assigned = assignPlayerColor(state, player, args.color ?? null);
       state.players.push(player);
       if (spectating) {
         // Lugar garantido na próxima partida/revanche.
@@ -428,7 +466,7 @@ export const Actions = {
         pushEvent(state, "join", player.id, `${player.name} entrou na sala.`);
       }
       await saveRoom(ctx, state);
-      return { code: state.code, token: player.token, playerId: player.id, rejoined: false, spectating };
+      return { code: state.code, token: player.token, playerId: player.id, rejoined: false, spectating, color: assigned.color, colorSubstituted: assigned.substituted };
     },
   }),
 

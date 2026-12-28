@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import {
@@ -27,6 +27,7 @@ import {
   type VolumeCategory,
 } from "./sound";
 import { storageGet, storageRemove, storageSet } from "./storage";
+import { Tutorial } from "./Tutorial";
 
 // Limite do nome igual ao do servidor (nameSchema max 9).
 const FIELDS = { createRoom: { name: { maxLength: 9, required: true } } };
@@ -35,6 +36,31 @@ type Room = ApiResponse<typeof api, "getRoom">["room"];
 type Player = Room["players"][number];
 type ThemeId = Room["theme"];
 type GameMode = Room["mode"];
+type PlayerColorId = Player["color"];
+
+/**
+ * Paleta de cores do jogador (mesmos ids do servidor). Escolhida ao
+ * lado do nome e salva no aparelho; sem escolher, a sala dá a
+ * primeira livre. Na sala nunca repete: escolhida ocupada vira
+ * substituta só naquela sala.
+ */
+const PLAYER_COLORS: { id: PlayerColorId; name: string; hex: string; ink: string }[] = [
+  { id: "azul", name: "Azul", hex: "#1296e0", ink: "#ffffff" },
+  { id: "rosa", name: "Rosa", hex: "#f43f5e", ink: "#ffffff" },
+  { id: "amarelo", name: "Amarelo", hex: "#ffd21f", ink: "#141414" },
+  { id: "verde", name: "Verde", hex: "#1faa59", ink: "#ffffff" },
+  { id: "roxo", name: "Roxo", hex: "#7c3aed", ink: "#ffffff" },
+  { id: "laranja", name: "Laranja", hex: "#ff7a1a", ink: "#141414" },
+  { id: "turquesa", name: "Turquesa", hex: "#0fb5ae", ink: "#141414" },
+  { id: "vermelho", name: "Vermelho", hex: "#d92b3a", ink: "#ffffff" },
+];
+function colorMeta(id: PlayerColorId | null | undefined) {
+  return PLAYER_COLORS.find((c) => c.id === id) ?? PLAYER_COLORS[0]!;
+}
+function loadPlayerColor(): PlayerColorId | null {
+  const saved = storageGet("rei-cor");
+  return PLAYER_COLORS.some((c) => c.id === saved) ? (saved as PlayerColorId) : null;
+}
 
 const MODE_META: { id: GameMode; name: string; short: string; desc: string }[] = [
   { id: "classico", name: "Clássico", short: "Clássico", desc: "2 a 6 jogadores · mão de 3" },
@@ -248,10 +274,18 @@ export function App() {
   const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
   // Nome tem até 9 letras (limite do servidor); nome antigo maior é cortado.
   const [name, setName] = useState(() => (storageGet("rei-nome") ?? "").slice(0, 9));
+  // Cor do jogador salva no aparelho; null = automática na sala.
+  const [playerColor, setPlayerColorState] = useState<PlayerColorId | null>(loadPlayerColor);
+  const setPlayerColor = (color: PlayerColorId | null) => {
+    setPlayerColorState(color);
+    if (color) storageSet("rei-cor", color);
+    else storageRemove("rei-cor");
+  };
   const [homeTheme, setHomeTheme] = useState<ThemeId>("monte");
   const [themePref, setThemePref] = useState<string>(() => normalizeThemePref(storageGet("rei-tema") ?? "sala"));
   const [toast, setToast] = useState("");
   const [showRules, setShowRules] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
   const [showThemes, setShowThemes] = useState(false);
   const [showScore, setShowScore] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -356,7 +390,7 @@ export function App() {
 
   const createRoom = useMutation({
     mutationFn: (args: { maxPlayers: number; decks: number; quickBots: number; turnSeconds: TurnSeconds; mode: GameMode }) =>
-      api.createRoom({ name: name.trim(), theme: homeTheme, ...args }),
+      api.createRoom({ name: name.trim(), theme: homeTheme, color: playerColor, ...args }),
     onSuccess: (r, args) => {
       // Partida rápida já embaralha; sala no lobby toca "entrar".
       if (args.quickBots > 0) sfx.shuffle();
@@ -369,12 +403,20 @@ export function App() {
     mutationFn: (args: string | { code: string; name: string }) =>
       api.joinRoom(
         typeof args === "string"
-          ? { code: args.trim().toUpperCase(), name: name.trim() }
-          : { code: args.code.trim().toUpperCase(), name: args.name.trim() },
+          ? { code: args.trim().toUpperCase(), name: name.trim(), color: playerColor }
+          : { code: args.code.trim().toUpperCase(), name: args.name.trim(), color: playerColor },
       ),
     onSuccess: (r) => {
       sfx.enter();
-      showToast(r.spectating ? "Você entrou assistindo — joga na próxima partida!" : r.rejoined ? "Bem-vindo de volta à mesa!" : "Você entrou na sala!");
+      showToast(
+        r.colorSubstituted
+          ? `Sua cor já estava na mesa: nesta sala você ficou com ${colorMeta(r.color).name.toLowerCase()}.`
+          : r.spectating
+            ? "Você entrou assistindo — joga na próxima partida!"
+            : r.rejoined
+              ? "Bem-vindo de volta à mesa!"
+              : "Você entrou na sala!",
+      );
       enterRoom(r.code, r.token);
     },
     onError: mutationError,
@@ -494,11 +536,13 @@ export function App() {
       return withRetry(() => api.collectTrick({ ...roomArgs, actionId }));
     },
     onSuccess: (r) => {
-      // Passou a vaza (ainda tem gente pra jogar): som de passar a vez.
+      // Passou a vaza (ainda tem gente pra jogar): quem toca o R é o
+      // efeito de troca de vez, uma vez só — aqui não chama de novo.
       // Recolheu de verdade: som de levar a vaza (ou de outro recolher).
       if (!r.ok) sfx.invalid();
-      else if (r.room?.pendingCollectorId) sfx.passTurn();
-      else if (r.room?.lastTrick?.winnerId && r.room.lastTrick.winnerId !== r.room.you.playerId) sfx.collect();
+      else if (r.room?.pendingCollectorId) {
+        /* troca de vez: R pelo efeito abaixo */
+      } else if (r.room?.lastTrick?.winnerId && r.room.lastTrick.winnerId !== r.room.you.playerId) sfx.collect();
       else sfx.trickWin();
       okOrToast(r);
     },
@@ -587,19 +631,26 @@ export function App() {
     }
   }, [room]);
 
-  // Vez trocando de jogador, cada som na sua ação: chegou em você,
-  // blup de sua vez; passou pra outro, blup-blup de passar a vez —
-  // nunca os dois juntos, nada na abertura da tela nem ao reconectar,
-  // e o timer não tem som (sem relógio, tic-tac nem sino).
+  // Troca de vez: UM som só, o deslize R aprovado, em todos os
+  // caminhos — humano→robô, robô→robô, robô→você, humano→humano,
+  // jogada automática por timeout e passar sem o naipe (recolhida).
+  // Este efeito é o único lugar que chama passTurn na partida: a
+  // chave por troca (sala+de→para+versão) garante uma vez só mesmo
+  // quando a mesma troca chega pela resposta da jogada e pelo
+  // polling, sem trava de tempo engolindo robô→robô rápido. Nada na
+  // abertura da tela, na primeira vez da partida nem ao reconectar;
+  // o pouso da carta tem o som dele, separado. Timer sem som.
   const prevTurnId = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!room) return;
+    if (!room) {
+      prevTurnId.current = undefined;
+      return;
+    }
     const prev = prevTurnId.current;
     const current = room.status === "playing" ? room.turnId : null;
-    const mine = room.status === "playing" && room.turnId === room.you.playerId && !room.you.spectating;
-    const wasMine = prev === room.you.playerId;
-    if (prev !== undefined && mine && !wasMine) sfx.yourTurn();
-    else if (prev != null && current != null && prev !== current) sfx.passTurn();
+    if (prev != null && current != null && prev !== current) {
+      sfx.passTurn(`${room.code}:${prev}->${current}@${room.version}`);
+    }
     prevTurnId.current = current;
   }, [room]);
 
@@ -644,7 +695,7 @@ export function App() {
   // Navegação por teclado/controle nos menus principais (início, lobby,
   // fim de partida e modais): setas/D-pad/analógico movem um foco bem
   // visível, A/Enter confirma, B/Esc volta (fecha modal ou volta ao topo).
-  const menuNavActive = !session || room?.status === "lobby" || room?.status === "finished" || showRules || showThemes || showScore || showHelp || showA11y || showSettings || confirmLeave;
+  const menuNavActive = (!session && !showTutorial) || room?.status === "lobby" || room?.status === "finished" || showRules || showThemes || showScore || showHelp || showA11y || showSettings || confirmLeave;
   const modalOpen = showRules || showThemes || showScore || showHelp || showA11y || showSettings || confirmLeave;
   useEffect(() => {
     if (!menuNavActive) return;
@@ -791,7 +842,8 @@ export function App() {
       }
     >
       <LivingBackground />
-      {!session && (
+      {!session && showTutorial && <Tutorial onClose={() => setShowTutorial(false)} />}
+      {!session && !showTutorial && (
         <Home
           name={name}
           setName={setName}
@@ -809,6 +861,9 @@ export function App() {
           onJoin={(code) => joinRoom.mutate(code)}
           busy={createRoom.isPending || joinRoom.isPending}
           onRules={() => setShowRules(true)}
+          onTutorial={() => setShowTutorial(true)}
+          playerColor={playerColor}
+          onPlayerColor={setPlayerColor}
           soundOn={soundOn}
           onToggleSound={toggleSound}
         />
@@ -1328,6 +1383,9 @@ function Home(props: {
   onJoin: (code: string) => void;
   busy: boolean;
   onRules: () => void;
+  onTutorial: () => void;
+  playerColor: PlayerColorId | null;
+  onPlayerColor: (color: PlayerColorId | null) => void;
   soundOn: boolean;
   onToggleSound: () => void;
 }) {
@@ -1337,6 +1395,7 @@ function Home(props: {
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [decks, setDecks] = useState(2);
   const [code, setCode] = useState(props.inviteCode);
+  const [colorOpen, setColorOpen] = useState(false);
   const [nameError, setNameError] = useState("");
   const [turnSeconds, setTurnSeconds] = useState<TurnSeconds>(15);
   const joinRef = useRef<HTMLDivElement>(null);
@@ -1373,9 +1432,17 @@ function Home(props: {
       className="anim-screen-in relative z-[1] mx-auto flex w-full min-w-0 max-w-[1440px] flex-col px-3 pb-safe pt-3 min-[420px]:px-4 sm:px-6 sm:pt-4 lg:px-10 xl:px-14"
       style={{ minHeight: "var(--rdm-vh, 100dvh)" }}
     >
-      {/* topo: ajuda e som */}
+      {/* topo: tutorial à esquerda; configurações, ajuda e som à direita */}
       <div className="flex items-center justify-end gap-2">
-        <span className="mr-auto" />
+        <button
+          type="button"
+          onClick={props.onTutorial}
+          aria-label="Abrir o tutorial jogável de 1 minuto"
+          className="comic-chip font-display mr-auto flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm uppercase tracking-wide min-[420px]:px-4 min-[420px]:text-base"
+          style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+        >
+          <span aria-hidden>▶</span> Tutorial
+        </button>
         <IconBtn label="Configurações" onClick={props.onA11y}>
           <Icon name="gear" />
         </IconBtn>
@@ -1395,23 +1462,115 @@ function Home(props: {
                 a logo inteira aparece, sem corte nas letras. */}
             <LogoArt className="mx-auto block h-auto w-full max-w-[520px] object-contain lg:mx-0 lg:max-w-[640px] xl:max-w-[700px]" />
           </h1>
-          {/* nome */}
+          {/* nome + cor do jogador, lado a lado */}
           <div className="mx-auto mt-5 w-full min-w-0 max-w-[460px] text-left lg:mx-0">
-            <span className="font-display block text-sm uppercase tracking-wide">
-              Seu nome na mesa <span className="normal-case tracking-normal" style={{ color: "var(--page-dim)" }}>(até 9 letras)</span>
-            </span>
-            <input
-              {...FIELDS.createRoom.name}
-              data-name-input=""
-              aria-label="Seu nome na mesa"
-              value={props.name}
-              onChange={(e) => {
-                props.setName(e.target.value);
-                if (e.target.value.trim()) setNameError("");
-              }}
-              placeholder="Ex.: seu nome"
-              className="comic-input mt-1 w-full min-w-0 px-3 py-2.5 text-base font-semibold min-[420px]:px-4 min-[420px]:text-lg"
-            />
+            <div className="flex min-w-0 items-end gap-2.5">
+              <div className="min-w-0 flex-1">
+                <span className="font-display block text-sm uppercase tracking-wide">
+                  Seu nome na mesa <span className="normal-case tracking-normal" style={{ color: "var(--page-dim)" }}>(até 9 letras)</span>
+                </span>
+                <input
+                  {...FIELDS.createRoom.name}
+                  data-name-input=""
+                  aria-label="Seu nome na mesa"
+                  value={props.name}
+                  onChange={(e) => {
+                    props.setName(e.target.value);
+                    if (e.target.value.trim()) setNameError("");
+                  }}
+                  placeholder="Ex.: seu nome"
+                  className="comic-input mt-1 w-full min-w-0 px-3 py-2.5 text-base font-semibold min-[420px]:px-4 min-[420px]:text-lg"
+                />
+              </div>
+              <div className="shrink-0 text-center">
+                <span className="font-display block text-sm uppercase tracking-wide">Sua cor</span>
+                <button
+                  type="button"
+                  onClick={() => setColorOpen((v) => !v)}
+                  aria-expanded={colorOpen}
+                  aria-label={
+                    props.playerColor
+                      ? `Sua cor: ${colorMeta(props.playerColor).name}. Toque para trocar`
+                      : "Sua cor: automática. Toque para escolher"
+                  }
+                  className="font-display mt-1 flex h-[52px] w-[52px] items-center justify-center rounded-full text-xl transition-transform active:scale-95"
+                  style={{
+                    background: props.playerColor
+                      ? colorMeta(props.playerColor).hex
+                      : "conic-gradient(#1296e0 0 25%, #ffd21f 0 50%, #f43f5e 0 75%, #1faa59 0)",
+                    color: props.playerColor ? colorMeta(props.playerColor).ink : "#ffffff",
+                    border: "3px solid var(--ink-line)",
+                    boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
+                    textShadow: props.playerColor ? undefined : "1px 1px 0 rgba(10,10,10,0.8)",
+                  }}
+                >
+                  {(props.name.trim().slice(0, 1) || "?").toUpperCase()}
+                </button>
+              </div>
+            </div>
+            {colorOpen && (
+              <div className="comic-panel anim-pop-in mt-2 p-3" role="group" aria-label="Escolher sua cor">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      props.onPlayerColor(null);
+                      setColorOpen(false);
+                    }}
+                    aria-pressed={props.playerColor === null}
+                    aria-label="Cor automática"
+                    className="font-display flex items-center gap-1.5 rounded-full px-3 py-2 text-sm uppercase tracking-wide"
+                    style={{
+                      border: "2.5px solid var(--ink-line)",
+                      background: props.playerColor === null ? "var(--ink-line)" : "#ffffff",
+                      color: props.playerColor === null ? "var(--on-ink)" : "var(--panel-ink)",
+                    }}
+                  >
+                    <span
+                      aria-hidden
+                      className="block h-5 w-5 rounded-full"
+                      style={{
+                        background: "conic-gradient(#1296e0 0 25%, #ffd21f 0 50%, #f43f5e 0 75%, #1faa59 0)",
+                        border: "2px solid var(--ink-line)",
+                      }}
+                    />
+                    Automática
+                  </button>
+                  {PLAYER_COLORS.map((c) => {
+                    const selected = props.playerColor === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          props.onPlayerColor(c.id);
+                          setColorOpen(false);
+                        }}
+                        aria-pressed={selected}
+                        aria-label={`Cor ${c.name.toLowerCase()}`}
+                        title={c.name}
+                        className="flex h-10 w-10 items-center justify-center rounded-full transition-transform active:scale-95"
+                        style={{
+                          background: c.hex,
+                          color: c.ink,
+                          border: "2.5px solid var(--ink-line)",
+                          boxShadow: selected
+                            ? "0 0 0 3px var(--panel), 0 0 0 6px var(--ink-line)"
+                            : "2px 2px 0 rgba(10,10,10,0.8)",
+                        }}
+                      >
+                        {selected && <Icon name="check" size={18} />}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-xs font-bold" style={{ color: "var(--muted)" }} role="status">
+                  {props.playerColor
+                    ? `${colorMeta(props.playerColor).name} — vale no seu chip, placar e tela final.`
+                    : "Automática — a sala dá uma cor livre pra você."}
+                </p>
+              </div>
+            )}
             {nameError && (
               <span role="alert" className="mt-1.5 block text-sm font-bold">
                 {nameError}
@@ -1859,7 +2018,11 @@ function Lobby(props: {
             <li
               key={p.id}
               className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-2xl px-2.5 py-2.5 min-[420px]:gap-3 min-[420px]:px-3"
-              style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
+              style={{
+                border: "2.5px solid var(--ink-line)",
+                background: "#ffffff",
+                boxShadow: `inset 6px 0 0 ${avatarColor(p)}`,
+              }}
             >
               <Avatar player={p} size={38} />
               <span className="min-w-0 flex-1 truncate font-bold">
@@ -2037,17 +2200,13 @@ function Lobby(props: {
   );
 }
 
-const AVATAR_COLORS = ["#1296e0", "#f43f5e", "#ffd21f", "#16233f"];
-
+/** Cor do jogador na sala (escolhida ou automática, nunca repetida). */
 function avatarColor(player: Player): string {
-  if (player.isBot) return "#3a4152";
-  let h = 0;
-  for (const ch of player.name) h = (h * 31 + ch.charCodeAt(0)) % AVATAR_COLORS.length;
-  return AVATAR_COLORS[h] ?? "#1296e0";
+  return colorMeta(player.color).hex;
 }
 
 function Avatar({ player, size }: { player: Player; size: number }) {
-  const color = useMemo(() => avatarColor(player), [player]);
+  const meta = colorMeta(player.color);
   return (
     <span
       aria-hidden
@@ -2056,8 +2215,8 @@ function Avatar({ player, size }: { player: Player; size: number }) {
         width: size,
         height: size,
         fontSize: size * 0.42,
-        background: player.isBot ? "#3a4152" : color,
-        color: player.isBot ? "#ffffff" : color === "#ffd21f" ? "#141414" : "#ffffff",
+        background: meta.hex,
+        color: meta.ink,
         border: "2.5px solid var(--ink-line)",
         boxShadow: "0 2px 0 rgba(10,10,10,0.8)",
       }}
@@ -2604,7 +2763,7 @@ function Table(props: {
           className="pointer-events-none absolute inset-0"
           style={{
             background: soleLeader
-              ? `radial-gradient(ellipse 90% 65% at 50% 0%, ${avatarColor(soleLeader)}40 0%, transparent 70%)`
+              ? `radial-gradient(ellipse 90% 65% at 50% 0%, ${avatarColor(soleLeader)}59 0%, transparent 70%)`
               : "transparent",
             transition: "background 0.8s ease",
           }}
@@ -2854,6 +3013,11 @@ function Table(props: {
                 <span className="flex w-3.5 shrink-0 justify-center">
                   {isLeaderPlayer(p) && <CoinMark size={13} />}
                 </span>
+                <span
+                  aria-hidden
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ background: avatarColor(p), border: "1.5px solid var(--ink-line)" }}
+                />
                 <span className="min-w-0 flex-1 truncate" title={p.name}>
                   {p.id === room.you.playerId ? "Você" : p.name}
                   {room.mode === "duplas" && p.team !== null ? ` · ${p.team === 0 ? "A" : "B"}` : ""}
@@ -2901,9 +3065,9 @@ function Table(props: {
 
       {/* ações da vez numa linha só; os pontos ficam no placar da mesa,
           sem repetir o mesmo número em outro lugar */}
-      <div className="flex flex-wrap items-center justify-center gap-2 px-1 pt-2 text-center">
+      <div className="flex w-full flex-wrap items-center justify-center gap-2 px-1 pt-2 text-center">
         {room.mode === "duplas" && myTeamTotal !== null && (
-          <span className="comic-chip inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold">
+          <span className="comic-chip inline-flex basis-full items-center justify-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold sm:basis-auto">
             <strong>Dupla {me && me.team === 0 ? "A" : "B"} · {myTeamTotal} pontos</strong>
           </span>
         )}
@@ -2911,7 +3075,7 @@ function Table(props: {
           <span
             role="status"
             aria-label={`Pote acumulado: ${potCount} cartas em jogo, além das cartas da vaza atual`}
-            className="comic-chip whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-black"
+            className="comic-chip basis-full whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-black sm:basis-auto"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             Pote: {potCount} cartas{room.mode === "coringa-maluco" ? ` · ${room.potPoints} pontos` : ""} em jogo
@@ -2923,7 +3087,7 @@ function Table(props: {
             data-sfx="none"
             onClick={props.onDraw}
             disabled={props.drawing}
-            className="comic-btn font-display min-h-[54px] min-w-[190px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:text-lg"
+            className="comic-btn font-display min-h-[54px] max-w-md flex-[1_1_200px] whitespace-nowrap rounded-xl px-3 py-3 text-center text-[clamp(13px,4vw,18px)] uppercase leading-tight tracking-wide disabled:opacity-50"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
             Comprar até achar · {room.deckCount}
@@ -2939,7 +3103,7 @@ function Table(props: {
                 ? `Passar a vez sem o naipe: a vaza continua até todos jogarem. Se alguém depois tiver ${room.ledSuit ? SUIT_NAME[room.ledSuit] : "o naipe"}, a maior carta fica com a vaza; se ninguém mais tiver, você recolhe as cartas${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão — carta já recolhida antes vira ponto.`
                 : `Recolher a vaza${potCount > 0 ? " e o pote acumulado" : ""} pra sua mão — carta já recolhida antes vira ponto${finalTrick ? ", encerrando a partida" : ", abrindo outra"}`
             }
-            className="comic-btn font-display min-h-[54px] min-w-[170px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide min-[420px]:text-lg"
+            className="comic-btn font-display min-h-[54px] max-w-md flex-[1_1_200px] whitespace-nowrap rounded-xl px-3 py-3 text-center text-[clamp(12px,3.6vw,18px)] uppercase leading-tight tracking-wide"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             {owingAfterMe > 0 ? (
@@ -2955,7 +3119,7 @@ function Table(props: {
             data-sfx="none"
             onClick={() => props.onPlay(playableJoker.id)}
             aria-label="Usar o coringa agora"
-            className="comic-btn font-display min-h-[54px] min-w-[170px] max-w-md flex-1 break-words rounded-xl px-6 py-3 text-center text-base uppercase leading-tight tracking-wide min-[420px]:text-lg"
+            className="comic-btn font-display min-h-[54px] max-w-md flex-[1_1_200px] whitespace-nowrap rounded-xl px-3 py-3 text-center text-[clamp(12px,3.6vw,18px)] uppercase leading-tight tracking-wide"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
             Usar coringa
@@ -3840,7 +4004,9 @@ function SeatChip({
         background: isTurn ? "var(--accent)" : "#ffffff",
         color: isTurn ? "var(--accent-ink)" : "#141414",
         border: "2.5px solid var(--ink-line)",
-        boxShadow: "2px 2px 0 rgba(10,10,10,0.8)",
+        // Anel interno na cor do jogador: chip identificado de longe,
+        // inclusive na vez dele (fundo amarelo).
+        boxShadow: `inset 0 0 0 3px ${avatarColor(player)}, 2px 2px 0 rgba(10,10,10,0.8)`,
       }}
       role={isTurn ? "status" : undefined}
       aria-label={`${isMe ? "Você" : player.name}${player.isBot ? ", robô" : ""}${room.mode === "duplas" && player.team !== null ? `, dupla ${player.team === 0 ? "A" : "B"}` : ""}${player.eliminated ? ", fora da sobrevivência" : ""}${passed ? ", passou esta vaza sem o naipe" : ""}: ${player.handCount} cartas na mão${isTurn ? `, jogando agora${remainingS !== null ? `, ${remainingS} segundos restantes` : ""}` : ""}`}
@@ -3956,7 +4122,11 @@ function FinishedPanel(props: {
         // tela final vazava sobre a mesa (bug da foto no PC). Fundo
         // opaco do tema, cobrindo a tela inteira.
         backgroundColor: "var(--page)",
-        backgroundImage: "radial-gradient(circle, var(--dot) 1.3px, transparent 1.8px)",
+        backgroundImage: `${
+          winners.length === 1 && winners[0]
+            ? `radial-gradient(ellipse 90% 55% at 50% 0%, ${avatarColor(winners[0])}66 0%, transparent 70%), `
+            : ""
+        }radial-gradient(circle, var(--dot) 1.3px, transparent 1.8px)`,
         backgroundSize: "14px 14px",
         color: "var(--page-ink)",
       }}
@@ -3993,7 +4163,10 @@ function FinishedPanel(props: {
                 <li
                   key={p.id}
                   className="flex min-w-0 items-center gap-2 px-2.5 py-1.5 min-[420px]:gap-2.5 min-[420px]:px-3.5"
-                  style={highlighted ? { background: "#ffffff" } : undefined}
+                  style={{
+                    ...(highlighted ? { background: "#ffffff" } : undefined),
+                    boxShadow: `inset 6px 0 0 ${avatarColor(p)}`,
+                  }}
                 >
                   <span className="font-display w-7 shrink-0 text-center text-lg">{i + 1}º</span>
                   <Avatar player={p} size={26} />
@@ -4681,6 +4854,7 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
               .map((p, i) => (
                 <li key={p.id} className="flex items-center gap-2">
                   <span className="font-display w-6 text-center">{i + 1}º</span>
+                  <Avatar player={p} size={22} />
                   <span className="min-w-0 flex-1 truncate">
                     {p.name}
                     {p.id === room.you.playerId ? " (você)" : ""}
@@ -4706,7 +4880,11 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
           <li
             key={p.id}
             className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl px-2.5 py-2 min-[420px]:gap-2.5 min-[420px]:px-3"
-            style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}
+            style={{
+              border: "2.5px solid var(--ink-line)",
+              background: "#ffffff",
+              boxShadow: `inset 6px 0 0 ${avatarColor(p)}`,
+            }}
           >
             <span className="font-display w-6 text-center">{i + 1}º</span>
             <Avatar player={p} size={32} />

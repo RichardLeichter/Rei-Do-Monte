@@ -122,6 +122,10 @@ export interface PlayerT {
   champPoints?: number;
   /** Campeonato da sala: partidas vencidas. */
   champWins?: number;
+  /** Cor do jogador nesta sala (id da paleta PLAYER_COLOR_IDS). */
+  color?: string;
+  /** True se a cor foi escolhida pelo jogador (não automática/substituta). */
+  colorChosen?: boolean;
 }
 
 export interface TrickPlay {
@@ -361,6 +365,82 @@ export const BOT_NAMES = [
   "Barão", "Duquesa", "Cavaleiro", "Rainha", "Bobo",
   "Princesa", "Capitão", "Maga", "Trovador", "Guardião",
 ];
+
+/**
+ * Paleta de cores do jogador (8 pra até 6 na mesa: sempre sobra cor
+ * livre). O jogador escolhe ao lado do nome ou deixa automática; a
+ * sala nunca repete cor — escolhida que já está em uso vira a
+ * primeira livre como substituta só nesta sala (a preferência salva
+ * no aparelho não muda). Robôs também ganham cor automática única.
+ * Os hex/nomes vivem no cliente (App.tsx), aqui só os ids.
+ */
+export const PLAYER_COLOR_IDS = [
+  "azul",
+  "rosa",
+  "amarelo",
+  "verde",
+  "roxo",
+  "laranja",
+  "turquesa",
+  "vermelho",
+] as const;
+export type PlayerColorId = (typeof PLAYER_COLOR_IDS)[number];
+
+export function isPlayerColorId(value: unknown): value is PlayerColorId {
+  return typeof value === "string" && (PLAYER_COLOR_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * Dá uma cor única ao jogador dentro da sala. Preferida livre entra
+ * como escolhida; preferida ocupada (ou nenhuma) recebe a primeira
+ * livre da paleta. Retorna a cor final e se houve substituição.
+ */
+export function assignPlayerColor(
+  state: GameState,
+  player: PlayerT,
+  preferred: string | null | undefined,
+): { color: PlayerColorId; substituted: boolean } {
+  const used = new Set(
+    state.players.filter((p) => p.id !== player.id && isPlayerColorId(p.color)).map((p) => p.color),
+  );
+  if (isPlayerColorId(preferred) && !used.has(preferred)) {
+    player.color = preferred;
+    player.colorChosen = true;
+    return { color: preferred, substituted: false };
+  }
+  const free = PLAYER_COLOR_IDS.find((id) => !used.has(id)) ?? PLAYER_COLOR_IDS[0];
+  player.color = free;
+  player.colorChosen = false;
+  return { color: free, substituted: isPlayerColorId(preferred) };
+}
+
+/**
+ * Cor efetiva de cada um pra exibição: resolve salas antigas (sem
+ * cor) e qualquer duplicada guardada, sempre sem repetir — quem
+ * escolheu mantém a sua (primeiro da mesa em caso de empate antigo),
+ * o resto pega a primeira livre, na ordem da mesa.
+ */
+export function effectivePlayerColors(state: GameState): Map<string, PlayerColorId> {
+  const result = new Map<string, PlayerColorId>();
+  const used = new Set<string>();
+  for (const pass of [true, false]) {
+    for (const p of state.players) {
+      if (result.has(p.id)) continue;
+      if (pass && !(p.colorChosen && isPlayerColorId(p.color) && !used.has(p.color))) continue;
+      if (isPlayerColorId(p.color) && !used.has(p.color)) {
+        result.set(p.id, p.color);
+        used.add(p.color);
+      }
+    }
+  }
+  for (const p of state.players) {
+    if (result.has(p.id)) continue;
+    const free = PLAYER_COLOR_IDS.find((id) => !used.has(id)) ?? PLAYER_COLOR_IDS[0];
+    result.set(p.id, free);
+    used.add(free);
+  }
+  return result;
+}
 
 export function randId(len = 10): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
