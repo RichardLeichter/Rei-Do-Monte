@@ -15,7 +15,8 @@ type ActionDef<R, S> = { description: string; request: z.ZodType<R>; response: z
 function defineAction<R, S>(def: ActionDef<R, S>): ActionDef<R, S> { return def; }
 import {
   BOT_NAMES,
-  CHAMPIONSHIP_MATCHES,
+  CHAMP_MAX_MATCHES,
+  CHAMP_MIN_MATCHES,
   GAME_MODES,
   MODE_LABEL,
   PLAYER_COLOR_IDS,
@@ -23,6 +24,10 @@ import {
   assignPlayerColor,
   effectivePlayerColors,
   applyNextMode,
+  champMatchesOf,
+  champWinModeOf,
+  resetChampionshipTable,
+  setChampionshipConfig,
   botStep,
   collectTrick,
   drawUntilSuit,
@@ -42,6 +47,7 @@ import {
   startGame,
   themeOf,
   turnMsOf,
+  type ChampWinMode,
   type GameMode,
   type GameState,
   type PlayerT,
@@ -62,6 +68,8 @@ const modeSchema = z.enum([
   "sobrevivencia",
   "campeonato",
 ]);
+/** Campeonato: ganhar por rounds (mais partidas vencidas) ou somatória de pontos. */
+const champWinModeSchema = z.enum(["rounds", "points"]);
 const nameSchema = z
   .string()
   .trim()
@@ -93,6 +101,11 @@ const roomViewSchema = z.object({
   /** Campeonato: partidas já fechadas e somadas; total é championshipMatches. */
   champMatchesDone: z.number(),
   championshipMatches: z.number(),
+  /** Campeonato: critério atual (rounds ou somatória de pontos). */
+  champWinMode: champWinModeSchema,
+  /** Próximo campeonato (tela final/lobby): total e critério escolhidos. */
+  nextChampionshipMatches: z.number(),
+  nextChampWinMode: champWinModeSchema,
   deckCount: z.number(),
   trickNumber: z.number(),
   ledSuit: z.enum(["spades", "hearts", "diamonds", "clubs"]).nullable(),
@@ -197,7 +210,10 @@ function buildView(state: GameState, me: PlayerT): RoomView {
     mode: modeOf(state),
     nextMode: nextModeOf(state),
     champMatchesDone: state.champMatchesDone ?? 0,
-    championshipMatches: CHAMPIONSHIP_MATCHES,
+    championshipMatches: champMatchesOf(state),
+    champWinMode: champWinModeOf(state),
+    nextChampionshipMatches: state.nextChampMatchesTotal ?? champMatchesOf(state),
+    nextChampWinMode: state.nextChampWinMode ?? champWinModeOf(state),
     deckCount: state.deck.length,
     trickNumber: state.trickNumber,
     ledSuit: state.ledSuit,
@@ -342,13 +358,15 @@ const okError = z.object({ ok: z.boolean(), error: z.string().nullable() });
 
 export const Actions = {
   createRoom: defineAction({
-    description: "Cria uma sala de Rei do Monte com código curto, modo de jogo (clássico, duplas 2x2, sem coringa, coringa maluco, partida curta, sobrevivência ou campeonato de 5 partidas) e ritmo (15s ou 7s relâmpago); opcionalmente já completa com robôs e começa (partida rápida).",
+    description: "Cria uma sala de Rei do Monte com código curto, modo de jogo (clássico, duplas 2x2, sem coringa, coringa maluco, partida curta, sobrevivência ou campeonato — com número de partidas de 2 a 10 e vitória por rounds ou somatória de pontos) e ritmo (15s ou 7s relâmpago); opcionalmente já completa com robôs e começa (partida rápida).",
     request: z.object({
       name: nameSchema,
       maxPlayers: z.number().int().min(2).max(6).default(4),
       decks: z.number().int().min(1).max(4).default(2),
       theme: themeInputSchema.default("monte"),
       mode: modeSchema.default("classico"),
+      champMatches: z.number().int().min(CHAMP_MIN_MATCHES).max(CHAMP_MAX_MATCHES).default(5),
+      champWinMode: champWinModeSchema.default("points"),
       quickBots: z.number().int().min(0).max(5).default(0),
       turnSeconds: z.union([z.literal(7), z.literal(15)]).default(15),
       color: colorSchema,
@@ -371,7 +389,17 @@ export const Actions = {
       const quickBots = mode === "duplas" && args.quickBots > 0 ? 3 : args.quickBots;
       const maxPlayers = mode === "duplas" ? 4 : Math.max(args.maxPlayers, quickBots + 1);
       const decks = mode === "curta" ? 1 : Math.max(2, args.decks);
-      const { state, host } = newRoom(code, args.name, maxPlayers, decks, args.theme as ThemeId, args.turnSeconds * 1000, mode);
+      const { state, host } = newRoom(
+        code,
+        args.name,
+        maxPlayers,
+        decks,
+        args.theme as ThemeId,
+        args.turnSeconds * 1000,
+        mode,
+        args.champMatches,
+        args.champWinMode as ChampWinMode,
+      );
       host.viewerKey = viewerKey(ctx);
       const hostColor = assignPlayerColor(state, host, args.color ?? null);
       for (let i = 0; i < quickBots; i++) addBotTo(state);
@@ -487,7 +515,7 @@ export const Actions = {
   }),
 
   configureRoom: defineAction({
-    description: "Criador da sala ajusta modo de jogo, jogadores, baralhos e ritmo (no lobby), escolhe o modo da revanche na tela final, zera a tabela do campeonato e muda o estilo pop (a qualquer momento).",
+    description: "Criador da sala ajusta modo de jogo, jogadores, baralhos e ritmo (no lobby), escolhe o modo da revanche na tela final, configura o campeonato (quantas partidas, de 2 a 10, e se ganha por rounds ou somatória de pontos — no lobby e na tela final), zera a tabela do campeonato e muda o estilo pop (a qualquer momento).",
     request: z.object({
       code: codeSchema,
       token: tokenSchema,
@@ -495,6 +523,8 @@ export const Actions = {
       decks: z.number().int().min(1).max(4).optional(),
       theme: themeInputSchema.optional(),
       mode: modeSchema.optional(),
+      champMatches: z.number().int().min(CHAMP_MIN_MATCHES).max(CHAMP_MAX_MATCHES).optional(),
+      champWinMode: champWinModeSchema.optional(),
       resetChampionship: z.boolean().optional(),
       turnSeconds: z.union([z.literal(7), z.literal(15)]).optional(),
     }),
@@ -514,30 +544,42 @@ export const Actions = {
         // acabou (placar, tabela do campeonato) não muda; a escolha só
         // vale quando a revanche começar, e todo mundo vê a escolha.
         state.nextMode = args.mode as GameMode;
+        if (state.nextMode !== "campeonato") {
+          state.nextChampMatchesTotal = undefined;
+          state.nextChampWinMode = undefined;
+        }
         pushEvent(state, "system", null, `Modo da revanche: ${MODE_LABEL[state.nextMode]} — escolha de quem criou a sala.`);
+      }
+      if (
+        state.status === "finished" &&
+        (args.champMatches !== undefined || args.champWinMode !== undefined) &&
+        nextModeOf(state) === "campeonato"
+      ) {
+        // Quantas partidas + rounds ou somatória: se o campeonato que
+        // vem é novo, fica pendente pra revanche; se é o mesmo em
+        // andamento, vale na hora (sem encolher abaixo do já jogado).
+        setChampionshipConfig(state, args.champMatches, args.champWinMode as ChampWinMode | undefined);
       }
       if (state.status === "lobby") {
         if (args.mode && GAME_MODES.includes(args.mode as GameMode) && args.mode !== modeOf(state)) {
           state.mode = args.mode as GameMode;
           state.nextMode = undefined;
-          // Trocar de modo zera a tabela do campeonato.
-          state.champMatchesDone = 0;
-          state.champCountedDone = 0;
+          // Trocar de modo zera a tabela do campeonato. A configuração
+          // (partidas/critério) fica guardada pra quando voltar.
+          resetChampionshipTable(state);
+          state.nextChampMatchesTotal = undefined;
+          state.nextChampWinMode = undefined;
           for (const p of state.players) {
-            p.champPoints = 0;
-            p.champWins = 0;
             p.team = null;
             p.eliminated = false;
           }
           pushEvent(state, "system", null, `Modo de jogo da sala: ${args.mode}.`);
         }
+        if (args.champMatches !== undefined || args.champWinMode !== undefined) {
+          setChampionshipConfig(state, args.champMatches, args.champWinMode as ChampWinMode | undefined);
+        }
         if (args.resetChampionship) {
-          state.champMatchesDone = 0;
-          state.champCountedDone = 0;
-          for (const p of state.players) {
-            p.champPoints = 0;
-            p.champWins = 0;
-          }
+          resetChampionshipTable(state);
           pushEvent(state, "system", null, "Tabela do campeonato zerada pelo dono da sala.");
         }
         const mode = modeOf(state);

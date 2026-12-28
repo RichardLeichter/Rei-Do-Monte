@@ -36,6 +36,17 @@ type Room = ApiResponse<typeof api, "getRoom">["room"];
 type Player = Room["players"][number];
 type ThemeId = Room["theme"];
 type GameMode = Room["mode"];
+/** Campeonato: ganhar por rounds (mais partidas vencidas) ou somatória de pontos. */
+type ChampWinMode = Room["champWinMode"];
+function champWinModeLabel(mode: ChampWinMode): string {
+  return mode === "rounds" ? "por rounds" : "somatória de pontos";
+}
+/** Ordem da tabela do campeonato pelo critério escolhido (o outro número desempata a ordem). */
+function champSort(a: Player, b: Player, winMode: ChampWinMode): number {
+  return winMode === "rounds"
+    ? b.champWins - a.champWins || b.champPoints - a.champPoints
+    : b.champPoints - a.champPoints || b.champWins - a.champWins;
+}
 type PlayerColorId = Player["color"];
 
 /**
@@ -69,7 +80,7 @@ const MODE_META: { id: GameMode; name: string; short: string; desc: string }[] =
   { id: "coringa-maluco", name: "Coringa Maluco", short: "Coringa Maluco", desc: "Coringa levado vale 2" },
   { id: "curta", name: "Partida curta", short: "Curta", desc: "1 baralho · mão de 5" },
   { id: "sobrevivencia", name: "Sobrevivência", short: "Sobreviver", desc: "Último com cartas vence" },
-  { id: "campeonato", name: "Campeonato da sala", short: "Campeonato", desc: "5 partidas · pontos acumulam" },
+  { id: "campeonato", name: "Campeonato da sala", short: "Campeonato", desc: "Partidas seguidas · rounds ou pontos" },
 ];
 function modeMeta(mode: GameMode) {
   return MODE_META.find((m) => m.id === mode) ?? MODE_META[0]!;
@@ -389,7 +400,15 @@ export function App() {
   const mutationError = (e: unknown) => showToast(friendlyError(e));
 
   const createRoom = useMutation({
-    mutationFn: (args: { maxPlayers: number; decks: number; quickBots: number; turnSeconds: TurnSeconds; mode: GameMode }) =>
+    mutationFn: (args: {
+      maxPlayers: number;
+      decks: number;
+      quickBots: number;
+      turnSeconds: TurnSeconds;
+      mode: GameMode;
+      champMatches: number;
+      champWinMode: ChampWinMode;
+    }) =>
       api.createRoom({ name: name.trim(), theme: homeTheme, color: playerColor, ...args }),
     onSuccess: (r, args) => {
       // Partida rápida já embaralha; sala no lobby toca "entrar".
@@ -430,6 +449,8 @@ export function App() {
       theme?: ThemeId;
       turnSeconds?: TurnSeconds;
       mode?: GameMode;
+      champMatches?: number;
+      champWinMode?: ChampWinMode;
       resetChampionship?: boolean;
     }) => api.configureRoom({ ...roomArgs, ...args }),
     onSuccess: okOrToast,
@@ -869,11 +890,11 @@ export function App() {
           onPickTheme={pickTheme}
           onPreviewTheme={setPreviewTheme}
           onA11y={() => setShowA11y(true)}
-          onQuick={(bots, decks, turnSeconds, mode) =>
-            createRoom.mutate({ maxPlayers: bots + 1, decks, quickBots: bots, turnSeconds, mode })
+          onQuick={(bots, decks, turnSeconds, mode, champMatches, champWinMode) =>
+            createRoom.mutate({ maxPlayers: bots + 1, decks, quickBots: bots, turnSeconds, mode, champMatches, champWinMode })
           }
-          onCreate={(maxPlayers, decks, turnSeconds, mode) =>
-            createRoom.mutate({ maxPlayers, decks, quickBots: 0, turnSeconds, mode })
+          onCreate={(maxPlayers, decks, turnSeconds, mode, champMatches, champWinMode) =>
+            createRoom.mutate({ maxPlayers, decks, quickBots: 0, turnSeconds, mode, champMatches, champWinMode })
           }
           onJoin={(code) => joinRoom.mutate(code)}
           busy={createRoom.isPending || joinRoom.isPending}
@@ -981,6 +1002,7 @@ export function App() {
           onLeave={() => (room.status === "playing" ? setConfirmLeave(true) : leaveRoom.mutate())}
           onRematch={() => startGame.mutate()}
           onPickNextMode={(mode) => configure.mutate({ mode })}
+          onConfigureChamp={(args) => configure.mutate(args)}
           finishedBusy={startGame.isPending || configure.isPending || leaveRoom.isPending}
           showToast={showToast}
         />
@@ -1395,8 +1417,8 @@ function Home(props: {
   onPickTheme: (t: ThemeId) => void;
   onPreviewTheme: (t: ThemeId | null) => void;
   onA11y: () => void;
-  onQuick: (bots: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode) => void;
-  onCreate: (maxPlayers: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode) => void;
+  onQuick: (bots: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode, champMatches: number, champWinMode: ChampWinMode) => void;
+  onCreate: (maxPlayers: number, decks: number, turnSeconds: TurnSeconds, mode: GameMode, champMatches: number, champWinMode: ChampWinMode) => void;
   onJoin: (code: string) => void;
   busy: boolean;
   onRules: () => void;
@@ -1415,6 +1437,8 @@ function Home(props: {
   const [colorOpen, setColorOpen] = useState(false);
   const [nameError, setNameError] = useState("");
   const [turnSeconds, setTurnSeconds] = useState<TurnSeconds>(15);
+  const [champMatches, setChampMatches] = useState(5);
+  const [champWinMode, setChampWinMode] = useState<ChampWinMode>("points");
   const joinRef = useRef<HTMLDivElement>(null);
 
   // Convite pelo link: código já preenchido e caminho de entrada em foco.
@@ -1618,6 +1642,15 @@ function Home(props: {
       <section className="mt-3" aria-label="Modo de jogo">
         <h2 className="font-display text-lg uppercase tracking-wide lg:text-xl">Modo de jogo</h2>
         <ModeCards value={mode} onChange={setMode} />
+        {mode === "campeonato" && (
+          <ChampionshipPicker
+            panel
+            matches={champMatches}
+            winMode={champWinMode}
+            onMatches={setChampMatches}
+            onWinMode={setChampWinMode}
+          />
+        )}
       </section>
 
       {/* três caminhos claros, sempre visíveis */}
@@ -1629,7 +1662,7 @@ function Home(props: {
             type="button"
             data-nav-primary="true"
             disabled={props.busy}
-            onClick={() => withName(() => props.onQuick(effectiveBots, effectiveQuickDecks, turnSeconds, mode))}
+            onClick={() => withName(() => props.onQuick(effectiveBots, effectiveQuickDecks, turnSeconds, mode, champMatches, champWinMode))}
             className="comic-btn font-display mt-3 w-full min-w-0 rounded-3xl px-2 py-3.5 text-[clamp(28px,9vw,36px)] uppercase leading-none tracking-wide disabled:opacity-50 min-[420px]:py-4 lg:py-5 lg:text-5xl"
             style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
           >
@@ -1683,7 +1716,7 @@ function Home(props: {
           <button
             type="button"
             disabled={props.busy}
-            onClick={() => withName(() => props.onCreate(effectiveMaxPlayers, effectiveDecks, turnSeconds, mode))}
+            onClick={() => withName(() => props.onCreate(effectiveMaxPlayers, effectiveDecks, turnSeconds, mode, champMatches, champWinMode))}
             className="comic-btn font-display w-full min-w-0 break-words rounded-2xl px-2 py-3.5 text-lg uppercase leading-tight tracking-wide disabled:opacity-50 min-[420px]:text-xl lg:text-2xl"
             style={{ background: "var(--accent2)", color: "#ffffff" }}
           >
@@ -1852,6 +1885,98 @@ function Stepper(props: {
   );
 }
 
+/**
+ * Opções do campeonato: quantas partidas vai ser e como se ganha —
+ * por rounds (quem vencer mais partidas) ou somatória de pontos.
+ * Aparece sempre que o campeonato é o modo escolhido (início, lobby
+ * e tela final), com os valores que valem pra ele.
+ */
+function ChampionshipPicker(props: {
+  title?: string;
+  matches: number;
+  winMode: ChampWinMode;
+  /** Menor total aceito (campeonato em andamento não encolhe). */
+  minMatches?: number;
+  disabled?: boolean;
+  /** Com moldura própria (fora de painel); dentro de painel vai sem. */
+  panel?: boolean;
+  onMatches: (v: number) => void;
+  onWinMode: (v: ChampWinMode) => void;
+}) {
+  const options: { value: ChampWinMode; label: string; desc: string }[] = [
+    { value: "rounds", label: "Por rounds", desc: "quem vencer mais partidas" },
+    { value: "points", label: "Somatória de pontos", desc: "soma os pontos de todas as partidas" },
+  ];
+  return (
+    <div
+      className={props.panel ? "comic-panel anim-pop-in mt-2 min-w-0 p-3.5 min-[420px]:p-4" : "mt-3 min-w-0"}
+      aria-label="Configuração do campeonato"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <h3 className="font-display min-w-0 break-words text-base uppercase tracking-wide">
+          {props.title ?? "Campeonato da sala"}
+        </h3>
+        <TrophyArt size={28} />
+      </div>
+      <div className="mt-2 grid min-w-0 items-stretch gap-2 min-[560px]:grid-cols-[minmax(0,220px)_minmax(0,1fr)] min-[560px]:gap-3">
+        <Stepper
+          label="Partidas"
+          value={props.matches}
+          min={props.minMatches ?? 2}
+          max={10}
+          disabled={props.disabled}
+          onChange={props.onMatches}
+        />
+        <p className="flex items-center break-words text-sm font-bold leading-snug" role="status">
+          {props.matches} partidas seguidas ·{" "}
+          {props.winMode === "rounds"
+            ? "campeão é quem vencer mais rounds."
+            : "campeão é quem somar mais pontos no total."}
+        </p>
+      </div>
+      <div className="mt-2.5 text-xs font-black uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+        Como ganha o campeonato
+      </div>
+      <div
+        className="mt-1.5 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-1.5 min-[420px]:gap-2"
+        role="radiogroup"
+        aria-label="Como ganha o campeonato"
+      >
+        {options.map((o) => {
+          const selected = props.winMode === o.value;
+          return (
+            <button
+              key={o.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={`${o.label}: ${o.desc}`}
+              disabled={props.disabled}
+              onClick={() => props.onWinMode(o.value)}
+              className="min-w-0 break-words rounded-2xl px-2.5 py-2.5 text-left leading-tight transition-transform active:scale-[0.98] disabled:cursor-default min-[420px]:px-3.5"
+              style={{
+                border: "2.5px solid var(--ink-line)",
+                background: selected ? "var(--ink-line)" : "#ffffff",
+                color: selected ? "var(--on-ink)" : "var(--panel-ink)",
+                boxShadow: selected ? "3px 3px 0 rgba(10,10,10,0.85)" : "none",
+                opacity: props.disabled && !selected ? 0.55 : 1,
+              }}
+            >
+              <span className="font-display flex items-center gap-1.5 text-sm uppercase leading-tight min-[420px]:text-base">
+                {o.label}
+                {selected && <Icon name="check" size={15} />}
+              </span>
+              <span className="mt-0.5 block text-[11px] font-semibold leading-snug opacity-80 min-[420px]:text-xs">
+                {o.desc}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /* ---------------- Estilos ---------------- */
 
 function DeckPreview({ theme, width }: { theme: ThemeId; width: number }) {
@@ -1971,6 +2096,8 @@ function Lobby(props: {
     decks?: number;
     turnSeconds?: TurnSeconds;
     mode?: GameMode;
+    champMatches?: number;
+    champWinMode?: ChampWinMode;
     resetChampionship?: boolean;
   }) => void;
   onAddBot: () => void;
@@ -2001,7 +2128,8 @@ function Lobby(props: {
         <h1 className="font-display title-pop mt-2 -rotate-1 break-words text-[clamp(30px,9vw,36px)] leading-tight lg:text-5xl">Sala de espera</h1>
         <p className="mt-2 text-sm font-bold" role="status" style={{ color: "var(--page-dim)" }}>
           {meta.name}
-          {room.mode === "campeonato" && ` · ${room.champMatchesDone}/${room.championshipMatches} partidas`}
+          {room.mode === "campeonato" &&
+            ` · ${room.champMatchesDone}/${room.championshipMatches} partidas · ${champWinModeLabel(room.champWinMode)}`}
         </p>
         <button
           type="button"
@@ -2059,7 +2187,9 @@ function Lobby(props: {
                 )}
                 {room.mode === "campeonato" && (p.champPoints > 0 || room.champMatchesDone > 0) && (
                   <span className="ml-2 text-xs font-black" style={{ color: "var(--muted)" }}>
-                    {p.champPoints} pts no campeonato
+                    {room.champWinMode === "rounds"
+                      ? `${p.champWins} ${p.champWins === 1 ? "round" : "rounds"} · ${p.champPoints} pts`
+                      : `${p.champPoints} pts · ${p.champWins} ${p.champWins === 1 ? "round" : "rounds"}`}
                   </span>
                 )}
               </span>
@@ -2111,11 +2241,12 @@ function Lobby(props: {
       {room.mode === "campeonato" && room.champMatchesDone > 0 && (
         <section className="comic-panel mt-4 min-w-0 p-3.5 min-[420px]:p-4" aria-label="Tabela do campeonato">
           <h2 className="font-display text-base uppercase tracking-wide">
-            Tabela do campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas
+            Tabela do campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas ·{" "}
+            {champWinModeLabel(room.champWinMode)}
           </h2>
           <ol className="mt-2 space-y-1.5">
             {[...room.players]
-              .sort((a, b) => b.champPoints - a.champPoints)
+              .sort((a, b) => champSort(a, b, room.champWinMode))
               .map((p, i) => (
                 <li key={p.id} className="flex items-center gap-2 text-sm font-bold">
                   <span className="font-display w-6 text-center">{i + 1}º</span>
@@ -2124,7 +2255,9 @@ function Lobby(props: {
                     {p.id === room.you.playerId ? " (você)" : ""}
                   </span>
                   <span>
-                    {p.champPoints} pontos · {p.champWins} {p.champWins === 1 ? "vitória" : "vitórias"}
+                    {room.champWinMode === "rounds"
+                      ? `${p.champWins} ${p.champWins === 1 ? "round" : "rounds"} · ${p.champPoints} pontos`
+                      : `${p.champPoints} pontos · ${p.champWins} ${p.champWins === 1 ? "round" : "rounds"}`}
                   </span>
                 </li>
               ))}
@@ -2148,6 +2281,20 @@ function Lobby(props: {
           <div className="mt-1">
             <ModeCards value={room.mode} onChange={(m) => props.onConfigure({ mode: m })} label="Modo de jogo da sala" />
           </div>
+          {room.mode === "campeonato" &&
+            (() => {
+              const champClosed = room.champMatchesDone > 0 && room.champMatchesDone >= room.championshipMatches;
+              return (
+                <ChampionshipPicker
+                  title={champClosed ? "Próximo campeonato" : "Campeonato da sala"}
+                  matches={champClosed ? room.nextChampionshipMatches : room.championshipMatches}
+                  winMode={champClosed ? room.nextChampWinMode : room.champWinMode}
+                  minMatches={champClosed || room.champMatchesDone === 0 ? 2 : room.champMatchesDone + 1}
+                  onMatches={(v) => props.onConfigure({ champMatches: v })}
+                  onWinMode={(v) => props.onConfigure({ champWinMode: v })}
+                />
+              );
+            })()}
           <div className="mt-2 grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2 min-[420px]:gap-3">
             <Stepper
               label="Jogadores"
@@ -2190,8 +2337,11 @@ function Lobby(props: {
         </section>
       ) : (
         <p className="comic-panel mt-4 break-words p-3.5 text-center text-sm font-semibold min-[420px]:p-4">
-          Modo {meta.name} · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"} · até {room.maxPlayers}{" "}
-          jogadores · {room.turnMs / 1000}s por jogada
+          Modo {meta.name}
+          {room.mode === "campeonato" &&
+            ` · ${room.championshipMatches} partidas · ${champWinModeLabel(room.champWinMode)}`}{" "}
+          · {room.decks} {room.decks === 1 ? "baralho" : "baralhos"} · até {room.maxPlayers} jogadores ·{" "}
+          {room.turnMs / 1000}s por jogada
           {room.turnMs === 7000 ? " (relâmpago)" : ""} · esperando começar…
         </p>
       )}
@@ -2257,6 +2407,7 @@ function Table(props: {
   onLeave: () => void;
   onRematch: () => void;
   onPickNextMode: (mode: GameMode) => void;
+  onConfigureChamp: (args: { champMatches?: number; champWinMode?: ChampWinMode }) => void;
   finishedBusy: boolean;
   showToast: (m: string) => void;
 }) {
@@ -3053,7 +3204,16 @@ function Table(props: {
             fica só na bolinha). */}
         <div
           aria-label={`Placar: ${scoreRanked
-            .map((p) => `${p.id === room.you.playerId ? "Você" : p.name} ${p.pile} pontos`)
+            .map(
+              (p) =>
+                `${p.id === room.you.playerId ? "Você" : p.name} ${p.pile} pontos${
+                  room.mode === "campeonato"
+                    ? room.champWinMode === "rounds"
+                      ? `, ${p.champWins} rounds no campeonato`
+                      : `, ${p.champPoints + (room.status === "finished" ? 0 : p.pile)} na somatória do campeonato`
+                    : ""
+                }`,
+            )
             .join(", ")}`}
           className="comic-panel absolute bottom-2 left-2 z-10 w-[min(208px,57%)] px-2.5 py-1.5 sm:w-[232px]"
         >
@@ -3091,7 +3251,9 @@ function Table(props: {
                   {room.mode === "campeonato" && (
                     <span className="opacity-60">
                       {" "}
-                      ({p.champPoints + (room.status === "finished" ? 0 : p.pile)})
+                      {room.champWinMode === "rounds"
+                        ? `(${p.champWins} ${p.champWins === 1 ? "round" : "rounds"})`
+                        : `(${p.champPoints + (room.status === "finished" ? 0 : p.pile)})`}
                     </span>
                   )}
                 </span>
@@ -3220,6 +3382,7 @@ function Table(props: {
           room={room}
           onRematch={props.onRematch}
           onPickNextMode={props.onPickNextMode}
+          onConfigureChamp={props.onConfigureChamp}
           onLeave={props.onLeave}
           busy={props.finishedBusy}
         />
@@ -4163,6 +4326,7 @@ function FinishedPanel(props: {
   room: Room;
   onRematch: () => void;
   onPickNextMode: (mode: GameMode) => void;
+  onConfigureChamp: (args: { champMatches?: number; champWinMode?: ChampWinMode }) => void;
   onLeave: () => void;
   busy: boolean;
 }) {
@@ -4172,8 +4336,10 @@ function FinishedPanel(props: {
   const hostName = host ? (host.id === room.you.playerId ? "você" : host.name) : "quem criou a sala";
   const champ = room.mode === "campeonato";
   const champDone = champ && room.champMatchesDone >= room.championshipMatches;
-  const champMax = Math.max(0, ...room.players.filter((p) => !p.spectating).map((p) => p.champPoints));
-  const champions = room.players.filter((p) => !p.spectating && p.champPoints === champMax);
+  const byRounds = room.champWinMode === "rounds";
+  const champScore = (p: Player) => (byRounds ? p.champWins : p.champPoints);
+  const champMax = Math.max(0, ...room.players.filter((p) => !p.spectating).map(champScore));
+  const champions = room.players.filter((p) => !p.spectating && champScore(p) === champMax);
   const winners = room.players.filter((p) => room.winners.includes(p.id));
   const iWon = room.winners.includes(room.you.playerId);
   const spectators = room.players.filter((p) => p.spectating);
@@ -4183,8 +4349,8 @@ function FinishedPanel(props: {
     .filter((p) => !p.spectating)
     .sort((a, b) =>
       champDone
-        ? b.champPoints - a.champPoints || b.champWins - a.champWins || b.pile - a.pile
-        : b.pile - a.pile || b.champPoints - a.champPoints,
+        ? champSort(a, b, room.champWinMode) || b.pile - a.pile
+        : b.pile - a.pile || champSort(a, b, room.champWinMode),
     );
   const displayName = (p: Player) => (p.id === room.you.playerId ? "Você" : p.name);
   const joinNames = (list: Player[]) =>
@@ -4192,7 +4358,8 @@ function FinishedPanel(props: {
 
   let title: string;
   let subtitle = `Modo ${modeMeta(room.mode).name}`;
-  if (champ) subtitle += ` · partida ${room.champMatchesDone} de ${room.championshipMatches}`;
+  if (champ)
+    subtitle += ` · partida ${room.champMatchesDone} de ${room.championshipMatches} · ${champWinModeLabel(room.champWinMode)}`;
   if (champDone) {
     title =
       champions.length > 1
@@ -4216,9 +4383,10 @@ function FinishedPanel(props: {
   const nextMode = room.nextMode;
   const duplasBlocked = nextMode === "duplas" && room.players.length !== 4;
   const tooFew = room.players.length < 2;
+  const newChamp = nextMode === "campeonato" && (!champ || champDone);
   const rematchLabel =
-    champ && nextMode === "campeonato"
-      ? champDone
+    nextMode === "campeonato"
+      ? newChamp
         ? "Revanche · novo campeonato"
         : `Revanche · partida ${room.champMatchesDone + 1}/${room.championshipMatches}`
       : "Revanche";
@@ -4269,7 +4437,11 @@ function FinishedPanel(props: {
               const highlighted = champDone
                 ? champions.some((c) => c.id === p.id)
                 : room.winners.includes(p.id);
-              const mainPoints = champDone ? p.champPoints : p.pile;
+              const mainPoints = champDone ? champScore(p) : p.pile;
+              const mainLabel =
+                champDone && byRounds
+                  ? `${mainPoints} ${mainPoints === 1 ? "round" : "rounds"}`
+                  : `${mainPoints} ${mainPoints === 1 ? "ponto" : "pontos"}`;
               return (
                 <li
                   key={p.id}
@@ -4308,14 +4480,16 @@ function FinishedPanel(props: {
                     )}
                   </span>
                   <span className="shrink-0 text-right leading-tight">
-                    <span className="font-display block text-lg">
-                      {mainPoints} {mainPoints === 1 ? "ponto" : "pontos"}
-                    </span>
+                    <span className="font-display block text-lg">{mainLabel}</span>
                     {champ && (
                       <span className="block text-[11px] font-bold" style={{ color: "var(--muted)" }}>
                         {champDone
-                          ? `partida ${p.pile} pts · ${p.champWins} ${p.champWins === 1 ? "vitória" : "vitórias"}`
-                          : `tabela ${p.champPoints} pts · ${p.champWins} ${p.champWins === 1 ? "vitória" : "vitórias"}`}
+                          ? byRounds
+                            ? `partida ${p.pile} pts · tabela ${p.champPoints} pts`
+                            : `partida ${p.pile} pts · ${p.champWins} ${p.champWins === 1 ? "round" : "rounds"}`
+                          : byRounds
+                            ? `tabela ${p.champWins} ${p.champWins === 1 ? "round" : "rounds"} · ${p.champPoints} pts`
+                            : `tabela ${p.champPoints} pts · ${p.champWins} ${p.champWins === 1 ? "round" : "rounds"}`}
                       </span>
                     )}
                   </span>
@@ -4343,6 +4517,18 @@ function FinishedPanel(props: {
                 label={isHost ? "Modo da revanche" : "Modo da revanche escolhido pelo criador da sala"}
               />
             </div>
+            {nextMode === "campeonato" && (
+              <ChampionshipPicker
+                panel
+                title={newChamp ? (champDone ? "Novo campeonato" : "Campeonato da revanche") : "Campeonato continua"}
+                matches={newChamp ? room.nextChampionshipMatches : room.championshipMatches}
+                winMode={newChamp ? room.nextChampWinMode : room.champWinMode}
+                minMatches={newChamp ? 2 : room.champMatchesDone + 1}
+                disabled={!isHost || props.busy}
+                onMatches={(v) => props.onConfigureChamp({ champMatches: v })}
+                onWinMode={(v) => props.onConfigureChamp({ champWinMode: v })}
+              />
+            )}
             {isHost && duplasBlocked && (
               <p role="alert" className="mt-2 text-center text-sm font-black">
                 Duplas precisa de 4 jogadores (agora {room.players.length}).
@@ -4906,7 +5092,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     ["Coringa Maluco", "coringa levado vale 2 pontos."],
     ["Partida curta", "1 baralho, mão de 5."],
     ["Sobrevivência", "zerar elimina; último com cartas vence."],
-    ["Campeonato", "5 partidas, pontos acumulam."],
+    ["Campeonato", "você escolhe quantas partidas e se ganha por rounds (mais partidas vencidas) ou somatória de pontos."],
   ];
   return (
     <Modal title="Como jogar" onClose={onClose}>
@@ -4961,11 +5147,12 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
       {room.mode === "campeonato" && (
         <section className="mb-3 rounded-2xl p-3" aria-label="Tabela do campeonato" style={{ border: "2.5px solid var(--ink-line)", background: "#ffffff" }}>
           <h3 className="font-display text-sm uppercase tracking-wide">
-            Campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas somadas
+            Campeonato · {room.champMatchesDone}/{room.championshipMatches} partidas somadas ·{" "}
+            {champWinModeLabel(room.champWinMode)}
           </h3>
           <ol className="mt-1.5 space-y-1 text-sm font-bold">
             {[...room.players]
-              .sort((a, b) => b.champPoints - a.champPoints)
+              .sort((a, b) => champSort(a, b, room.champWinMode))
               .map((p, i) => (
                 <li key={p.id} className="flex items-center gap-2">
                   <span className="font-display w-6 text-center">{i + 1}º</span>
@@ -4975,7 +5162,9 @@ function ScoreModal(props: { room: Room; onConvert: (id: string) => void; onClos
                     {p.id === room.you.playerId ? " (você)" : ""}
                   </span>
                   <span>
-                    {p.champPoints} pontos · {p.champWins} {p.champWins === 1 ? "vitória" : "vitórias"}
+                    {room.champWinMode === "rounds"
+                      ? `${p.champWins} ${p.champWins === 1 ? "round" : "rounds"} · ${p.champPoints} pontos`
+                      : `${p.champPoints} pontos · ${p.champWins} ${p.champWins === 1 ? "round" : "rounds"}`}
                   </span>
                 </li>
               ))}

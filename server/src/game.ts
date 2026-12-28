@@ -74,9 +74,10 @@
 //   deck gone and no post-trick draw to refill it, you are out. The last
 //   player still holding cards wins (pending pot goes to them); if
 //   everyone empties together, pile points break the tie.
-// - campeonato: classic rules, 5 matches in a row in the same room with
-//   points accumulating in a table; after the 5th, the highest total is
-//   champion and the next start resets the table.
+// - campeonato: classic rules, a configurable number of matches in a
+//   row in the same room (2-10, default 5); the champion is decided
+//   either by rounds (most matches won) or by total points summed
+//   across every match — the host picks both when setting it up.
 // - Legacy rooms saved before this rule may already have an empty hand
 //   mid-match (that player used to sit out and draw again). They are
 //   closed under the new rule: if a trick is in progress it is the
@@ -193,8 +194,86 @@ export const MODE_LABEL: Record<GameMode, string> = {
   sobrevivencia: "Sobrevivência",
   campeonato: "Campeonato da sala",
 };
-/** Campeonato da sala: número de partidas seguidas com pontos acumulados. */
+/** Campeonato da sala: partidas padrão (o dono escolhe de 2 a 10). */
 export const CHAMPIONSHIP_MATCHES = 5;
+export const CHAMP_MIN_MATCHES = 2;
+export const CHAMP_MAX_MATCHES = 10;
+/**
+ * Como se ganha o campeonato: "rounds" = quem vencer mais partidas;
+ * "points" = somatória dos pontos de todas as partidas. Os dois
+ * números (pontos e vitórias) são sempre registrados na tabela, então
+ * trocar o critério no meio não perde nada.
+ */
+export type ChampWinMode = "rounds" | "points";
+export function clampChampMatches(n: number): number {
+  if (!Number.isFinite(n)) return CHAMPIONSHIP_MATCHES;
+  return Math.min(CHAMP_MAX_MATCHES, Math.max(CHAMP_MIN_MATCHES, Math.round(n)));
+}
+/** Total de partidas do campeonato atual (salas antigas: 5). */
+export function champMatchesOf(state: GameState): number {
+  return clampChampMatches(state.champMatchesTotal ?? CHAMPIONSHIP_MATCHES);
+}
+/** Critério do campeonato atual (salas antigas: somatória de pontos). */
+export function champWinModeOf(state: GameState): ChampWinMode {
+  return state.champWinMode === "rounds" ? "rounds" : "points";
+}
+/** Campeonato fechado: todas as partidas já foram somadas. */
+export function champDoneOf(state: GameState): boolean {
+  return modeOf(state) === "campeonato" && (state.champMatchesDone ?? 0) >= champMatchesOf(state);
+}
+/** Zera a tabela do campeonato (partidas somadas, pontos e vitórias). */
+export function resetChampionshipTable(state: GameState): void {
+  state.champMatchesDone = 0;
+  state.champCountedDone = 0;
+  for (const p of state.players) {
+    p.champPoints = 0;
+    p.champWins = 0;
+  }
+}
+/**
+ * Aplica a configuração guardada pro próximo campeonato (escolhida na
+ * tela final/lobby quando o atual já fechou ou a revanche entra no
+ * campeonato vindo de outro modo) e limpa a pendência.
+ */
+function applyPendingChampConfig(state: GameState): void {
+  if (state.nextChampMatchesTotal !== undefined) {
+    state.champMatchesTotal = clampChampMatches(state.nextChampMatchesTotal);
+  }
+  if (state.nextChampWinMode !== undefined) state.champWinMode = state.nextChampWinMode;
+  state.nextChampMatchesTotal = undefined;
+  state.nextChampWinMode = undefined;
+}
+/**
+ * Guarda a escolha do dono (quantas partidas + rounds ou somatória)
+ * no lugar certo: se o campeonato que vem é um NOVO (o atual já
+ * fechou, ou a revanche entra no campeonato vindo de outro modo), a
+ * escolha fica pendente e só vale quando ele começar — a tabela que
+ * acabou de fechar não muda. Se é o campeonato em andamento, vale na
+ * hora, sem deixar o total cair pra menos do que já foi jogado + 1.
+ */
+export function setChampionshipConfig(
+  state: GameState,
+  matches: number | undefined,
+  winMode: ChampWinMode | undefined,
+): void {
+  const done = state.champMatchesDone ?? 0;
+  const total = champMatchesOf(state);
+  const nextIsNewChamp =
+    (state.status === "finished" &&
+      nextModeOf(state) === "campeonato" &&
+      (modeOf(state) !== "campeonato" || done >= total)) ||
+    (state.status === "lobby" && modeOf(state) === "campeonato" && done > 0 && done >= total);
+  if (nextIsNewChamp) {
+    if (matches !== undefined) state.nextChampMatchesTotal = clampChampMatches(matches);
+    if (winMode !== undefined) state.nextChampWinMode = winMode;
+    return;
+  }
+  if (matches !== undefined) {
+    const min = modeOf(state) === "campeonato" && done > 0 ? done + 1 : CHAMP_MIN_MATCHES;
+    state.champMatchesTotal = Math.min(CHAMP_MAX_MATCHES, Math.max(min, clampChampMatches(matches)));
+  }
+  if (winMode !== undefined) state.champWinMode = winMode;
+}
 
 export function modeOf(state: GameState): GameMode {
   return state.mode && GAME_MODES.includes(state.mode) ? state.mode : "classico";
@@ -216,11 +295,15 @@ export function applyNextMode(state: GameState): GameMode {
   state.nextMode = undefined;
   if (next === modeOf(state)) return next;
   state.mode = next;
-  state.champMatchesDone = 0;
-  state.champCountedDone = 0;
+  resetChampionshipTable(state);
+  // Entrando no campeonato: vale a configuração escolhida na tela
+  // final. Saindo dele, a pendência não faz mais sentido.
+  if (next === "campeonato") applyPendingChampConfig(state);
+  else {
+    state.nextChampMatchesTotal = undefined;
+    state.nextChampWinMode = undefined;
+  }
   for (const p of state.players) {
-    p.champPoints = 0;
-    p.champWins = 0;
     p.team = null;
     p.eliminated = false;
   }
@@ -283,7 +366,15 @@ export interface GameState {
    * da sala. Estados antigos podem não ter (= repetir o modo atual).
    */
   nextMode?: GameMode;
-  /** Campeonato: partidas já fechadas e somadas (0..CHAMPIONSHIP_MATCHES). */
+  /** Campeonato: total de partidas escolhido (2..10; antigo = 5). */
+  champMatchesTotal?: number;
+  /** Campeonato: rounds (mais vitórias) ou somatória de pontos. */
+  champWinMode?: ChampWinMode;
+  /** Próximo campeonato: total escolhido na tela final/lobby. */
+  nextChampMatchesTotal?: number;
+  /** Próximo campeonato: critério escolhido na tela final/lobby. */
+  nextChampWinMode?: ChampWinMode;
+  /** Campeonato: partidas já fechadas e somadas (0..total). */
   champMatchesDone?: number;
   /** Campeonato: última partida já somada, pra nunca somar duas vezes. */
   champCountedDone?: number;
@@ -505,6 +596,8 @@ export function newRoom(
   theme: ThemeId,
   turnMs: number = TURN_MS,
   mode: GameMode = "classico",
+  champMatches: number = CHAMPIONSHIP_MATCHES,
+  champWinMode: ChampWinMode = "points",
 ): { state: GameState; host: PlayerT } {
   const host: PlayerT = {
     id: randId(8),
@@ -529,6 +622,8 @@ export function newRoom(
     decks: mode === "curta" ? 1 : decks,
     theme,
     mode,
+    champMatchesTotal: clampChampMatches(champMatches),
+    champWinMode,
     champMatchesDone: 0,
     champCountedDone: 0,
     players: [host],
@@ -577,15 +672,18 @@ export function activePlayers(state: GameState): PlayerT[] {
 export function startGame(state: GameState): void {
   // Revanche: vale o modo que o criador escolheu na tela final.
   const mode = applyNextMode(state);
-  // Campeonato fechado (5 partidas somadas): começar de novo zera a tabela.
-  if (mode === "campeonato" && (state.champMatchesDone ?? 0) >= CHAMPIONSHIP_MATCHES) {
-    state.champMatchesDone = 0;
-    state.champCountedDone = 0;
-    for (const p of state.players) {
-      p.champPoints = 0;
-      p.champWins = 0;
-    }
-    pushEvent(state, "system", null, "Novo campeonato da sala: tabela zerada, 5 partidas pela frente!");
+  // Campeonato fechado (todas as partidas somadas): começar de novo
+  // zera a tabela e vale a configuração escolhida pro novo.
+  if (mode === "campeonato" && champDoneOf(state)) {
+    resetChampionshipTable(state);
+    applyPendingChampConfig(state);
+    pushEvent(
+      state,
+      "system",
+      null,
+      `Novo campeonato da sala: tabela zerada, ${champMatchesOf(state)} partidas pela frente, ` +
+        (champWinModeOf(state) === "rounds" ? "quem vencer mais rounds leva!" : "vale a somatória de pontos!"),
+    );
   }
   // Espectadores entram jogando nesta partida (revanche/próxima).
   for (const p of state.players) p.spectating = false;
@@ -626,7 +724,8 @@ export function startGame(state: GameState): void {
   setTurn(state, state.leaderId);
   const champNote =
     mode === "campeonato"
-      ? ` Campeonato da sala: partida ${(state.champMatchesDone ?? 0) + 1} de ${CHAMPIONSHIP_MATCHES}, pontos acumulam.`
+      ? ` Campeonato da sala: partida ${(state.champMatchesDone ?? 0) + 1} de ${champMatchesOf(state)}, ` +
+        (champWinModeOf(state) === "rounds" ? "quem vencer mais rounds é o campeão." : "vale a somatória de pontos.")
       : "";
   pushEvent(
     state,
@@ -830,25 +929,33 @@ function finishGame(state: GameState): void {
       state.champMatchesDone = done + 1;
       state.champCountedDone = done + 1;
     }
+    const total = champMatchesOf(state);
+    const byRounds = champWinModeOf(state) === "rounds";
     const table = [...active]
-      .sort((a, b) => (b.champPoints ?? 0) - (a.champPoints ?? 0))
-      .map((p) => `${p.name} ${p.champPoints ?? 0}`)
-      .join(" · ");
-    if ((state.champMatchesDone ?? 0) >= CHAMPIONSHIP_MATCHES) {
-      const champMax = Math.max(...active.map((p) => p.champPoints ?? 0));
-      const champs = active.filter((p) => (p.champPoints ?? 0) === champMax).map((p) => p.name).join(" e ");
+      .sort((a, b) =>
+        byRounds
+          ? (b.champWins ?? 0) - (a.champWins ?? 0) || (b.champPoints ?? 0) - (a.champPoints ?? 0)
+          : (b.champPoints ?? 0) - (a.champPoints ?? 0) || (b.champWins ?? 0) - (a.champWins ?? 0),
+      )
+      .map((p) => `${p.name} ${p.champWins ?? 0} rounds · ${p.champPoints ?? 0} pts`)
+      .join(" | ");
+    if ((state.champMatchesDone ?? 0) >= total) {
+      const scoreOf = (p: PlayerT) => (byRounds ? p.champWins ?? 0 : p.champPoints ?? 0);
+      const champMax = Math.max(...active.map(scoreOf));
+      const champs = active.filter((p) => scoreOf(p) === champMax).map((p) => p.name).join(" e ");
       pushEvent(
         state,
         "system",
         null,
-        `Campeonato da sala fechado (${CHAMPIONSHIP_MATCHES} partidas)! Campeão: ${champs} com ${champMax} pontos acumulados. Tabela: ${table}.`,
+        `Campeonato da sala fechado (${total} partidas)! Campeão: ${champs} com ${champMax} ` +
+          `${byRounds ? (champMax === 1 ? "round vencido" : "rounds vencidos") : "pontos na somatória"}. Tabela: ${table}.`,
       );
     } else {
       pushEvent(
         state,
         "system",
         null,
-        `Campeonato da sala: partida ${state.champMatchesDone} de ${CHAMPIONSHIP_MATCHES} somada. Tabela: ${table}.`,
+        `Campeonato da sala: partida ${state.champMatchesDone} de ${total} somada. Tabela: ${table}.`,
       );
     }
   }
