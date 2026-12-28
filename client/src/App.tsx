@@ -1003,6 +1003,7 @@ export function App() {
           onRematch={() => startGame.mutate()}
           onPickNextMode={(mode) => configure.mutate({ mode })}
           onConfigureChamp={(args) => configure.mutate(args)}
+          onConfigureDecks={(decks) => configure.mutate({ decks })}
           finishedBusy={startGame.isPending || configure.isPending || leaveRoom.isPending}
           showToast={showToast}
         />
@@ -1680,7 +1681,7 @@ function Home(props: {
             <Stepper
               label="Baralhos"
               value={effectiveQuickDecks}
-              min={mode === "curta" ? 1 : 2}
+              min={1}
               max={4}
               disabled={mode === "curta"}
               onChange={setQuickDecks}
@@ -1704,7 +1705,7 @@ function Home(props: {
             <Stepper
               label="Baralhos"
               value={effectiveDecks}
-              min={mode === "curta" ? 1 : 2}
+              min={1}
               max={4}
               disabled={mode === "curta"}
               onChange={setDecks}
@@ -2307,7 +2308,7 @@ function Lobby(props: {
             <Stepper
               label="Baralhos"
               value={room.decks}
-              min={room.mode === "curta" ? 1 : 2}
+              min={1}
               max={4}
               disabled={room.mode === "curta"}
               onChange={(v) => props.onConfigure({ decks: v })}
@@ -2408,6 +2409,7 @@ function Table(props: {
   onRematch: () => void;
   onPickNextMode: (mode: GameMode) => void;
   onConfigureChamp: (args: { champMatches?: number; champWinMode?: ChampWinMode }) => void;
+  onConfigureDecks: (decks: number) => void;
   finishedBusy: boolean;
   showToast: (m: string) => void;
 }) {
@@ -3418,6 +3420,7 @@ function Table(props: {
           onRematch={props.onRematch}
           onPickNextMode={props.onPickNextMode}
           onConfigureChamp={props.onConfigureChamp}
+          onConfigureDecks={props.onConfigureDecks}
           onLeave={props.onLeave}
           busy={props.finishedBusy}
         />
@@ -4381,6 +4384,7 @@ function FinishedPanel(props: {
   onRematch: () => void;
   onPickNextMode: (mode: GameMode) => void;
   onConfigureChamp: (args: { champMatches?: number; champWinMode?: ChampWinMode }) => void;
+  onConfigureDecks: (decks: number) => void;
   onLeave: () => void;
   busy: boolean;
 }) {
@@ -4569,6 +4573,18 @@ function FinishedPanel(props: {
                 value={nextMode}
                 onChange={props.onPickNextMode}
                 label={isHost ? "Modo da revanche" : "Modo da revanche escolhido pelo criador da sala"}
+              />
+            </div>
+            {/* Baralhos da revanche: 1 pra partida rápida, até 4 pra
+                longa. Na curta fica travado em 1 (é a regra do modo). */}
+            <div className="mx-auto mt-2.5 w-full max-w-[220px]">
+              <Stepper
+                label="Baralhos da revanche"
+                value={nextMode === "curta" ? 1 : room.decks}
+                min={1}
+                max={4}
+                disabled={!isHost || props.busy || nextMode === "curta"}
+                onChange={props.onConfigureDecks}
               />
             </div>
             {nextMode === "campeonato" && (
@@ -5139,6 +5155,7 @@ function RulesModal({ onClose }: { onClose: () => void }) {
     "Sem baralho/sem naipe: recolher não dá ponto — as cartas vão pra sua mão (pontinho dourado). Carta do pontinho recolhida de novo sai de jogo, também sem ponto.",
     "Com 4+ jogadores, recolhe na hora e abre outra vaza pra todos jogarem. Com 2–3, passa e só recolhe se ninguém depois tiver o naipe.",
     "15s por jogada (7s no relâmpago). Estourou, joga automático.",
+    "Baralhos: de 1 a 4 em qualquer modo — com 1 baralho a partida acaba bem mais rápido.",
   ];
   const modes: [string, string][] = [
     ["Duplas 2×2", "parceiros frente a frente, pontos da dupla."],

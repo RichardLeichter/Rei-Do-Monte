@@ -358,7 +358,7 @@ const okError = z.object({ ok: z.boolean(), error: z.string().nullable() });
 
 export const Actions = {
   createRoom: defineAction({
-    description: "Cria uma sala de Rei do Monte com código curto, modo de jogo (clássico, duplas 2x2, sem coringa, coringa maluco, partida curta, sobrevivência ou campeonato — com número de partidas de 2 a 10 e vitória por rounds ou somatória de pontos) e ritmo (15s ou 7s relâmpago); opcionalmente já completa com robôs e começa (partida rápida).",
+    description: "Cria uma sala de Rei do Monte com código curto, modo de jogo (clássico, duplas 2x2, sem coringa, coringa maluco, partida curta, sobrevivência ou campeonato — com número de partidas de 2 a 10 e vitória por rounds ou somatória de pontos), de 1 a 4 baralhos em qualquer modo (1 baralho = partida mais rápida; partida curta é sempre 1) e ritmo (15s ou 7s relâmpago); opcionalmente já completa com robôs e começa (partida rápida).",
     request: z.object({
       name: nameSchema,
       maxPlayers: z.number().int().min(2).max(6).default(4),
@@ -388,7 +388,8 @@ export const Actions = {
       // Duplas rápida é sempre você + 3 robôs; curta é sempre 1 baralho.
       const quickBots = mode === "duplas" && args.quickBots > 0 ? 3 : args.quickBots;
       const maxPlayers = mode === "duplas" ? 4 : Math.max(args.maxPlayers, quickBots + 1);
-      const decks = mode === "curta" ? 1 : Math.max(2, args.decks);
+      // Nos demais modos vale o que foi escolhido, de 1 (rápido) a 4.
+      const decks = mode === "curta" ? 1 : args.decks;
       const { state, host } = newRoom(
         code,
         args.name,
@@ -515,7 +516,7 @@ export const Actions = {
   }),
 
   configureRoom: defineAction({
-    description: "Criador da sala ajusta modo de jogo, jogadores, baralhos e ritmo (no lobby), escolhe o modo da revanche na tela final, configura o campeonato (quantas partidas, de 2 a 10, e se ganha por rounds ou somatória de pontos — no lobby e na tela final), zera a tabela do campeonato e muda o estilo pop (a qualquer momento).",
+    description: "Criador da sala ajusta modo de jogo, jogadores, baralhos (1 a 4 em qualquer modo; 1 = partida mais rápida) e ritmo (no lobby), escolhe o modo e os baralhos da revanche na tela final, configura o campeonato (quantas partidas, de 2 a 10, e se ganha por rounds ou somatória de pontos — no lobby e na tela final), zera a tabela do campeonato e muda o estilo pop (a qualquer momento).",
     request: z.object({
       code: codeSchema,
       token: tokenSchema,
@@ -588,7 +589,12 @@ export const Actions = {
         if (args.turnSeconds) state.turnMs = args.turnSeconds * 1000;
         if (mode === "duplas") state.maxPlayers = 4;
         if (mode === "curta") state.decks = 1;
-        else if (state.decks < 2) state.decks = 2;
+        else state.decks = Math.min(4, Math.max(1, state.decks || 2));
+      }
+      if (state.status === "finished" && args.decks && nextModeOf(state) !== "curta") {
+        // Baralhos da revanche: 1 pra partida rápida, até 4 pra longa.
+        // A partida que acabou não muda; vale quando a revanche começar.
+        state.decks = args.decks;
       }
       await saveRoom(ctx, state);
       return { ok: true, error: null };

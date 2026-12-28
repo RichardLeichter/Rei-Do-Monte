@@ -1,7 +1,8 @@
 // Rei do Monte — pure game engine (server-authoritative).
 //
 // Rules implemented exactly as requested:
-// - 2..6 players, 2..4 full decks (52 cards + 2 jokers each).
+// - 2..6 players, 1..4 full decks (52 cards + 2 jokers each); 1 deck
+//   is the fast game Richard asked for (2026-12-28) in any mode.
 // - Everyone starts with 3 random cards.
 // - The trick leader plays any card and sets the suit; the others must
 //   follow that suit. Highest card of the suit wins the trick and takes
@@ -287,7 +288,8 @@ export function nextModeOf(state: GameState): GameMode {
 /**
  * Aplica a escolha de modo da revanche: trocar de modo zera a tabela do
  * campeonato e ajusta baralhos/lugares às regras do novo modo (curta é
- * sempre 1 baralho; sair da curta volta pra pelo menos 2; duplas é 2×2).
+ * sempre 1 baralho; nos demais modos vale de 1 a 4, como o criador
+ * deixou no stepper da revanche; duplas é 2×2).
  * Repetir o modo atual não mexe em nada (campeonato continua a tabela).
  */
 export function applyNextMode(state: GameState): GameMode {
@@ -309,7 +311,7 @@ export function applyNextMode(state: GameState): GameMode {
   }
   state.maxPlayers = next === "duplas" ? 4 : Math.min(6, Math.max(state.maxPlayers, state.players.length));
   if (next === "curta") state.decks = 1;
-  else if (state.decks < 2) state.decks = 2;
+  else state.decks = Math.min(4, Math.max(1, state.decks || 2));
   return next;
 }
 /** Cartas na mão inicial: 5 na partida curta, 3 nos demais modos. */
@@ -617,9 +619,10 @@ export function newRoom(
     status: "lobby",
     code,
     hostId: host.id,
-    // Duplas é sempre 2x2; partida curta é sempre 1 baralho.
+    // Duplas é sempre 2x2; partida curta é sempre 1 baralho. Nos
+    // demais modos, 1 baralho é a opção de partida rápida.
     maxPlayers: mode === "duplas" ? 4 : maxPlayers,
-    decks: mode === "curta" ? 1 : decks,
+    decks: mode === "curta" ? 1 : Math.min(4, Math.max(1, decks || 2)),
     theme,
     mode,
     champMatchesTotal: clampChampMatches(champMatches),
@@ -688,6 +691,7 @@ export function startGame(state: GameState): void {
   // Espectadores entram jogando nesta partida (revanche/próxima).
   for (const p of state.players) p.spectating = false;
   if (mode === "curta") state.decks = 1;
+  else state.decks = Math.min(4, Math.max(1, state.decks || 2));
   if (mode === "duplas") state.maxPlayers = 4;
   state.deck = buildDeck(state.decks, mode !== "sem-coringa");
   state.trick = [];
